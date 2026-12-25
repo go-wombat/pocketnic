@@ -1,4 +1,4 @@
-"""Runs console commands on an https_over_ble board and checks each result.
+"""Runs console commands on an client_suite board and checks each result.
 
 Usage: python tools/net_test.py PORT [--limit 60] [--log FILE] [--gateway CMD]
        -c "get https://host/ => ok" ...
@@ -88,7 +88,7 @@ def run():
                 break
             continue
         s.write(cmd.encode() + b"\n")
-        r = wait("GET,", "SNTP,") if want else wait("LINK,")
+        r = wait("GET,", "SNTP,", "WS,", "MQTT,") if want else wait("LINK,")
         if r is None:
             bad.append(f"{cmd}: no result")
             break

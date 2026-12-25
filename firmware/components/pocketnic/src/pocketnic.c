@@ -4,8 +4,9 @@
 // Three contexts meet here. The NimBLE host task and lwIP only copy data into
 // queues. A worker task owns the link state and does everything else.
 //
-// NOT YET ENCRYPTED: the characteristics accept any central. Bonding and
-// encryption must be in place before this is used outside development.
+// Security: the board belongs to the first phone that pairs with it (LE Secure
+// Connections). From then on it refuses to pair with anyone else, and it carries
+// data only over a link encrypted with that phone's stored key.
 #include "pocketnic.h"
 
 #include <stdatomic.h>
@@ -26,6 +27,18 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
+#define SECURE 0
+#else
+#define SECURE 1
+#if !CONFIG_BT_NIMBLE_SM_SC || !CONFIG_BT_NIMBLE_NVS_PERSIST
+#error "PocketNIC needs CONFIG_BT_NIMBLE_SM_SC=y and CONFIG_BT_NIMBLE_NVS_PERSIST=y"
+#endif
+#endif
+
+// Provided by NimBLE's store module without a public header.
+void ble_store_config_init(void);
+
 ESP_EVENT_DEFINE_BASE(POCKETNIC_EVENT);
 
 static const char *TAG = "pocketnic";
@@ -39,6 +52,7 @@ enum {
     TX_QUEUE = 8 * 1024,
     RADIO_RETRY_MS = 5,
     SESSION_WAIT_MS = 10000,  // then a central without a session is disconnected
+    PAIRING_WAIT_MS = 45000,  // the same while unpaired: the user has to answer a prompt
     SPARE_MBUFS = 6,    // left for the BLE host's own responses
 };
 
@@ -62,6 +76,8 @@ static struct {
     uint16_t to_phone_handle;
     uint8_t own_addr_type;
     bool netif_up, radio_busy;
+    atomic_bool paired;
+    atomic_bool secure;  // the current connection may carry data
     atomic_uint_fast16_t conn, interval;
     atomic_uint_fast32_t idle_since;  // tick when a central connected or lost its session
     atomic_uint_fast32_t board_ip;  // network byte order, 0 while down
@@ -191,7 +207,8 @@ static void worker(void *arg)
                                  : waiting    ? pdMS_TO_TICKS(1000)
                                               : portMAX_DELAY);
         // Another app or phone must not be able to occupy the board by just connecting.
-        if (waiting && !s.link.up && xTaskGetTickCount() - atomic_load(&s.idle_since) > pdMS_TO_TICKS(SESSION_WAIT_MS)) {
+        TickType_t limit = pdMS_TO_TICKS(SECURE && !atomic_load(&s.paired) ? PAIRING_WAIT_MS : SESSION_WAIT_MS);
+        if (waiting && !s.link.up && xTaskGetTickCount() - atomic_load(&s.idle_since) > limit) {
             ESP_LOGW(TAG, "no session, disconnecting");
             atomic_store(&s.idle_since, xTaskGetTickCount());
             ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
@@ -245,6 +262,9 @@ static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
+    if (!atomic_load(&s.secure)) {  // the attribute flags already demand encryption
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    }
     static uint8_t item[1 + PDU_MAX];
     uint16_t len = 0;
     item[0] = ITEM_PDU;
@@ -260,13 +280,17 @@ static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *
     return 0;
 }
 
+// Subscribing is what makes a phone show its pairing prompt.
+#define NOTIFY_FLAGS (BLE_GATT_CHR_F_NOTIFY | (SECURE ? BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC : 0))
+#define WRITE_FLAGS (BLE_GATT_CHR_F_WRITE_NO_RSP | (SECURE ? BLE_GATT_CHR_F_WRITE_ENC : 0))
+
 static const struct ble_gatt_svc_def SERVICES[] = {
     {.type = BLE_GATT_SVC_TYPE_PRIMARY,
      .uuid = &SERVICE.u,
      .characteristics =
          (struct ble_gatt_chr_def[]){
-             {.uuid = &TO_PHONE.u, .access_cb = on_access, .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &s.to_phone_handle},
-             {.uuid = &TO_BOARD.u, .access_cb = on_access, .flags = BLE_GATT_CHR_F_WRITE_NO_RSP},
+             {.uuid = &TO_PHONE.u, .access_cb = on_access, .flags = NOTIFY_FLAGS, .val_handle = &s.to_phone_handle},
+             {.uuid = &TO_BOARD.u, .access_cb = on_access, .flags = WRITE_FLAGS},
              {0}}},
     {0}};
 
@@ -291,6 +315,32 @@ static void advertise(void)
     }
 }
 
+// Reads the stored bond and opens or closes the board for new pairings.
+static void refresh_pairing(void)
+{
+    int bonds = 0;
+    ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &bonds);
+    atomic_store(&s.paired, bonds > 0);
+    // NimBLE answers every pairing request with "not supported" at level 1. A
+    // phone that is already bonded does not need to pair and is unaffected.
+    ble_hs_cfg.sm_sec_lvl = bonds > 0 ? 1 : 0;
+}
+
+static void on_encryption(uint16_t conn, int status)
+{
+    struct ble_gap_conn_desc d;
+    refresh_pairing();
+    bool ok = status == 0 && ble_gap_conn_find(conn, &d) == 0 && d.sec_state.encrypted && d.sec_state.bonded &&
+              d.sec_state.key_size == 16;
+    ESP_LOGI(TAG, "encryption %s, status %d, %s", ok ? "on" : "refused", status,
+             atomic_load(&s.paired) ? "paired" : "not paired");
+    atomic_store(&s.idle_since, xTaskGetTickCount());
+    atomic_store(&s.secure, ok);
+    if (!ok) {
+        ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
+    }
+}
+
 static void note_interval(uint16_t conn)
 {
     struct ble_gap_conn_desc d;
@@ -309,6 +359,7 @@ static int on_gap(struct ble_gap_event *event, void *arg)
             break;
         }
         atomic_store(&s.idle_since, xTaskGetTickCount());
+        atomic_store(&s.secure, !SECURE);
         atomic_store(&s.conn, event->connect.conn_handle);
         xTaskNotifyGive(s.worker);
         note_interval(event->connect.conn_handle);
@@ -321,9 +372,15 @@ static int on_gap(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected, reason 0x%x", event->disconnect.reason);
         atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+        atomic_store(&s.secure, false);
         queue_event(ITEM_CLOSED, 0);
         advertise();
         break;
+    case BLE_GAP_EVENT_ENC_CHANGE:
+        on_encryption(event->enc_change.conn_handle, event->enc_change.status);
+        break;
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+        return BLE_GAP_REPEAT_PAIRING_IGNORE;  // never replace a stored key
     case BLE_GAP_EVENT_CONN_UPDATE:
         note_interval(event->conn_update.conn_handle);
         break;
@@ -332,7 +389,7 @@ static int on_gap(struct ble_gap_event *event, void *arg)
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (event->subscribe.attr_handle == s.to_phone_handle) {
-            if (event->subscribe.cur_notify) {
+            if (event->subscribe.cur_notify && atomic_load(&s.secure)) {
                 queue_event(ITEM_OPEN, att_payload(event->subscribe.conn_handle));
             } else {
                 queue_event(ITEM_CLOSED, 0);
@@ -359,6 +416,9 @@ static void on_sync(void)
     if (rc != 0) {
         ESP_LOGE(TAG, "no usable BLE address");
         return;
+    }
+    if (SECURE) {
+        refresh_pairing();
     }
     advertise();
 }
@@ -392,6 +452,9 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     ESP_RETURN_ON_FALSE(!s.worker, ESP_ERR_INVALID_STATE, TAG, "already started");
     ESP_RETURN_ON_FALSE(config && config->device_name && strlen(config->device_name) <= 8, ESP_ERR_INVALID_ARG, TAG,
                         "device name is missing or longer than 8 bytes");
+    if (!SECURE) {
+        ESP_LOGE(TAG, "BUILT WITHOUT PAIRING OR ENCRYPTION: development only");
+    }
     s.cfg = *config;
     atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
     s.rx = xMessageBufferCreate(RX_QUEUE);
@@ -405,6 +468,17 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "BLE");
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
+    if (SECURE) {
+        ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+        ble_hs_cfg.sm_bonding = 1;
+        ble_hs_cfg.sm_sc = 1;
+        ble_hs_cfg.sm_sc_only = 1;
+        ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        // No store_status_cb on purpose: the default "remove the oldest bond"
+        // helper would let a stranger push the owner out.
+        ble_store_config_init();
+    }
     ble_svc_gap_init();
     ble_svc_gatt_init();
     int rc = ble_gatts_count_cfg(SERVICES);
@@ -416,6 +490,28 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     return ESP_OK;
 }
 
+static void forget_on_host(struct ble_npl_event *ev)
+{
+    uint16_t conn = atomic_load(&s.conn);
+    ble_store_clear();
+    refresh_pairing();
+    if (conn != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    ESP_LOGI(TAG, "phone forgotten, ready to pair");
+}
+
+esp_err_t pocketnic_forget_phone(void)
+{
+    static struct ble_npl_event ev;
+    ESP_RETURN_ON_FALSE(SECURE && s.worker && ble_hs_synced(), ESP_ERR_INVALID_STATE, TAG, "not running");
+    if (!ble_npl_event_get_arg(&ev)) {
+        ble_npl_event_init(&ev, forget_on_host, &ev);
+    }
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &ev);  // the BLE host owns the key store
+    return ESP_OK;
+}
+
 esp_netif_t *pocketnic_netif(void) { return s.netif; }
 
 void pocketnic_get_status(pocketnic_status_t *out)
@@ -424,5 +520,6 @@ void pocketnic_get_status(pocketnic_status_t *out)
     *out = (pocketnic_status_t){
         .link = s.link.stats, .tx_queue_full = atomic_load(&s.tx_full), .tx_foreign_source = atomic_load(&s.tx_foreign),
         .rx_queue_full = atomic_load(&s.rx_full), .rx_no_memory = atomic_load(&s.rx_nomem), .att_payload = s.link.pdu_max,
-        .conn_interval_us_div_1250 = atomic_load(&s.interval), .connected = s.link.connected, .up = s.netif_up};
+        .conn_interval_us_div_1250 = atomic_load(&s.interval), .connected = s.link.connected, .up = s.netif_up,
+        .paired = atomic_load(&s.paired), .encrypted = SECURE && atomic_load(&s.secure)};
 }

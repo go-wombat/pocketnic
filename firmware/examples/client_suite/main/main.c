@@ -1,7 +1,8 @@
 // Ordinary ESP-IDF network code whose only path to the internet is PocketNIC.
 // Wi-Fi is never started, so nothing here can work by accident.
 //
-// Console: "sntp <host>", "get <url>", "status".
+// Console: "sntp <host>", "get <url>", "status", "forget",
+//          "ws <url> <count> <bytes> <hold_s>", "mqtt <url> <count> <bytes> <hold_s>".
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -21,6 +22,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "pocketnic.h"
+#include "realtime.h"
 
 // FNV-1a over the body, to compare with the same download made elsewhere.
 static uint32_t hash;
@@ -80,7 +82,7 @@ static void status(void)
     pocketnic_status_t s;
     pocketnic_get_status(&s);
     esp_netif_t *d = esp_netif_get_default_netif();
-    printf("STATUS,up=%d,default=%s,att=%u,interval_us=%u,heap=%u,min_heap=%u,largest=%u\n", s.up,
+    printf("STATUS,up=%d,paired=%d,encrypted=%d,default=%s,att=%u,interval_us=%u,heap=%u,min_heap=%u,largest=%u\n", s.up, s.paired, s.encrypted,
            d ? esp_netif_get_desc(d) : "none", s.att_payload, s.conn_interval_us_div_1250 * 1250,
            heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -117,6 +119,7 @@ void app_main(void)
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
 
     static char line[300], arg[280];
+    unsigned count, size, hold;
     while (true) {
         if (!fgets(line, sizeof(line), stdin)) {
             clearerr(stdin);
@@ -125,6 +128,12 @@ void app_main(void)
             get(arg);
         } else if (sscanf(line, "sntp %279s", arg) == 1) {
             sntp(arg);
+        } else if (sscanf(line, "ws %279s %u %u %u", arg, &count, &size, &hold) == 4) {
+            ws_test(arg, count, size, hold);
+        } else if (sscanf(line, "mqtt %279s %u %u %u", arg, &count, &size, &hold) == 4) {
+            mqtt_test(arg, count, size, hold);
+        } else if (strncmp(line, "forget", 6) == 0) {
+            printf("FORGET,%s\n", esp_err_to_name(pocketnic_forget_phone()));
         } else if (strncmp(line, "status", 6) == 0) {
             status();
         }

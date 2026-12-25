@@ -35,9 +35,14 @@ typedef struct {
     uint32_t rx_no_memory;        // packets dropped because lwIP had no buffer
     uint16_t att_payload, conn_interval_us_div_1250;
     bool connected, up;
+    bool paired;     // a phone owns this board; no other phone can pair
+    bool encrypted;  // the current connection uses that phone's key
 } pocketnic_status_t;
 
 esp_err_t pocketnic_start(const pocketnic_config_t *config);
+// Deletes the owner's keys and allows the next phone to pair. Offer this only to
+// someone holding the device, for example through a long button press.
+esp_err_t pocketnic_forget_phone(void);
 esp_netif_t *pocketnic_netif(void);
 void pocketnic_get_status(pocketnic_status_t *status);
 

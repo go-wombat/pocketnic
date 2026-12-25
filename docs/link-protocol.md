@@ -2,7 +2,7 @@
 
 Carries whole IPv4 packets between a board and a phone over BLE. Both sides use the same C code: `firmware/components/pocketnic/src/pnic_link.c`. Fixed byte examples are in `host_test/test_link.c`.
 
-**Status:** tested on the host and on a real ESP32-S3 with a Mac and an iPhone. Not encrypted yet.
+**Status:** tested on the host and on a real ESP32-S3 with a Mac and an iPhone. Pairing is implemented but not yet tested with a phone.
 
 ## Bearer
 
@@ -14,6 +14,14 @@ Carries whole IPv4 packets between a board and a phone over BLE. Both sides use 
 | Smallest usable PDU | 24 bytes (ATT MTU 27) |
 
 The bearer must keep PDUs in order. It may lose them; the link then discards the affected packet.
+
+## Security
+
+- The board belongs to the first phone that pairs with it, using LE Secure Connections with bonding. Older pairing methods are refused.
+- Once paired, the board refuses every other pairing request until its owner calls `pocketnic_forget_phone()`. It does not replace a stored key.
+- Both characteristics require encryption, and the board carries data only over a link encrypted with the stored 128-bit key.
+- **Known limit:** the board has no display or buttons, so the first pairing uses "Just Works". It protects against listening in, but not against an attacker who is nearby and active during that one pairing. A code printed on the device would close this gap.
+- `CONFIG_POCKETNIC_INSECURE_NO_PAIRING` turns all of this off for automated tests.
 
 ## PDUs
 

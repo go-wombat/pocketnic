@@ -1,0 +1,3 @@
+dependencies:
+  espressif/esp_websocket_client: "1.9.0"
+  espressif/mqtt: "1.2.0"

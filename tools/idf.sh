@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs idf.py with ESP-IDF 6.0.2 and the Xtensa toolchain, which the EIM
 # activation script omits when IDF was installed for a RISC-V target only.
-# Usage: tools/idf.sh -C firmware/examples/https_over_ble build
+# Usage: tools/idf.sh -C firmware/examples/client_suite build
 set -euo pipefail
 export IDF_PATH="${IDF_PATH:-$HOME/esp/v6.0.2/esp-idf}"
 export IDF_TOOLS_PATH="${IDF_TOOLS_PATH:-$HOME/.espressif/tools}"

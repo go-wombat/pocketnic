@@ -1,0 +1,10 @@
+menu "PocketNIC"
+
+    config POCKETNIC_INSECURE_NO_PAIRING
+        bool "Development only: no pairing and no encryption"
+        default n
+        help
+            Lets any nearby device connect to the board. Meant for automated
+            tests where nobody can answer a pairing prompt.
+
+endmenu
