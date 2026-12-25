@@ -50,7 +50,7 @@ static const char *TAG = "pocketnic";
 enum {
     IP_MTU = 1280,
     PDU_MAX = 244,      // fills one LE data packet: 251 - 4 (L2CAP) - 3 (ATT)
-    WINDOW = 16,        // fragments the phone may have outstanding
+    WINDOW = 32,        // fragments the phone may have outstanding
     RX_QUEUE = (WINDOW + 8) * (PDU_MAX + 1 + 4),  // window, plus room for control
     RX_RESERVE = 64,    // kept free for connection events
     TX_QUEUE = 8 * 1024,
@@ -300,19 +300,20 @@ static const struct ble_gatt_svc_def SERVICES[] = {
 
 static int on_gap(struct ble_gap_event *event, void *arg);
 
-static void advertise(void)
+// Apple's advice: every 20 ms for 30 s so that phones find the board quickly,
+// then every 152.5 ms to save power.
+static void advertise(bool fast)
 {
     struct ble_hs_adv_fields fields = {
         .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
         .uuids128 = &SERVICE, .num_uuids128 = 1, .uuids128_is_complete = 1,
         .name = (const uint8_t *)s.cfg.device_name, .name_len = strlen(s.cfg.device_name), .name_is_complete = 1,
     };
-    // 152.5 ms: one of the intervals Apple recommends.
     struct ble_gap_adv_params params = {.conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
-                                        .itvl_min = 244, .itvl_max = 244};
+                                        .itvl_min = fast ? 32 : 244, .itvl_max = fast ? 32 : 244};
     int rc = ble_gap_adv_set_fields(&fields);
     if (rc == 0) {
-        rc = ble_gap_adv_start(s.own_addr_type, NULL, BLE_HS_FOREVER, &params, on_gap, NULL);
+        rc = ble_gap_adv_start(s.own_addr_type, NULL, fast ? 30000 : BLE_HS_FOREVER, &params, on_gap, NULL);
     }
     if (rc != 0) {
         ESP_LOGE(TAG, "advertising failed, rc=%d", rc);
@@ -359,7 +360,7 @@ static int on_gap(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status != 0) {
-            advertise();
+            advertise(true);
             break;
         }
         atomic_store(&s.idle_since, xTaskGetTickCount());
@@ -378,7 +379,12 @@ static int on_gap(struct ble_gap_event *event, void *arg)
         atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
         atomic_store(&s.secure, false);
         queue_event(ITEM_CLOSED, 0);
-        advertise();
+        advertise(true);
+        break;
+    case BLE_GAP_EVENT_ADV_COMPLETE:
+        if (event->adv_complete.reason == BLE_HS_ETIMEOUT) {
+            advertise(false);
+        }
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
         on_encryption(event->enc_change.conn_handle, event->enc_change.status);
@@ -424,7 +430,7 @@ static void on_sync(void)
     if (SECURE) {
         refresh_pairing();
     }
-    advertise();
+    advertise(true);
 }
 
 static void on_reset(int reason) { ESP_LOGE(TAG, "BLE host reset, reason %d", reason); }

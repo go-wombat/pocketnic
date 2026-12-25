@@ -2,7 +2,7 @@
 
 Carries whole IPv4 packets between a board and a phone over BLE. Both sides use the same C code: `firmware/components/pocketnic/src/pnic_link.c`. Fixed byte examples are in `host_test/test_link.c`.
 
-**Status:** tested on the host and on a real ESP32-S3 with a Mac and an iPhone. Pairing and encryption work with an iPhone; refusing a second phone is not yet tested.
+**Status:** tested on the host and on a real ESP32-S3 with a Mac and an iPhone. Pairing and encryption work with an iPhone, and a second device was refused.
 
 ## Bearer
 
