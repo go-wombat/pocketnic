@@ -2,7 +2,7 @@
 
 A network interface for the ESP32-S3 whose internet connection is a phone over Bluetooth LE. Ordinary ESP-IDF code (`esp_http_client`, sockets, SNTP) runs unchanged. TLS ends on the board, so the phone cannot read HTTPS traffic.
 
-> **Early development. Do not use it in a product.** The board pairs with one phone and encrypts the link, but this has not been tested with a phone yet.
+> **Early development. Do not use it in a product.** The board pairs with one phone and encrypts the link. This works with an iPhone, but refusing a second phone has not been tested yet.
 
 This repository holds the ESP32 component and the link protocol. The phone side is a separate app, which is not available yet.
 
@@ -44,7 +44,7 @@ idf.py build flash monitor
 | MQTT echo, 100 B / 3000 B | 0.3 s / 0.5 to 0.7 s |
 | Free internal RAM, lowest point | 180 KB |
 
-Measured with a Mac as the gateway. Not tested yet: a completed pairing, Wi-Fi and Bluetooth together, other ESP32 chips.
+Measured with a Mac as the gateway. Not tested yet: refusing a second phone once paired, Wi-Fi and Bluetooth together, other ESP32 chips.
 
 ## License
 

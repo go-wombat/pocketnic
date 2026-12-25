@@ -36,6 +36,10 @@
 #endif
 #endif
 
+#if SECURE && CONFIG_BT_NIMBLE_SM_LEGACY
+#error "PocketNIC needs CONFIG_BT_NIMBLE_SM_LEGACY=n: legacy pairing can be broken by anyone listening"
+#endif
+
 // Provided by NimBLE's store module without a public header.
 void ble_store_config_init(void);
 
@@ -472,7 +476,10 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
         ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
         ble_hs_cfg.sm_bonding = 1;
         ble_hs_cfg.sm_sc = 1;
-        ble_hs_cfg.sm_sc_only = 1;
+        // Not sm_sc_only: NimBLE then also demands a code entered by the user for
+        // every attribute, and refuses a phone that paired without one. Legacy
+        // pairing is left out of the build instead (see the check above).
+        ble_hs_cfg.sm_sc_only = 0;
         ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
         ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
         // No store_status_cb on purpose: the default "remove the oldest bond"
