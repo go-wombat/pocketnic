@@ -1,0 +1,132 @@
+// Ordinary ESP-IDF network code whose only path to the internet is PocketNIC.
+// Wi-Fi is never started, so nothing here can work by accident.
+//
+// Console: "sntp <host>", "get <url>", "status".
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#include "esp_crt_bundle.h"
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs_flash.h"
+#include "pocketnic.h"
+
+// FNV-1a over the body, to compare with the same download made elsewhere.
+static uint32_t hash;
+static size_t body;
+static int64_t first_byte_us;
+
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    if (e->event_id == HTTP_EVENT_ON_DATA) {
+        if (!body) {
+            first_byte_us = esp_timer_get_time();
+        }
+        for (int i = 0; i < e->data_len; i++) {
+            hash = (hash ^ ((uint8_t *)e->data)[i]) * 16777619u;
+        }
+        body += e->data_len;
+    }
+    return ESP_OK;
+}
+
+static void get(const char *url)
+{
+    hash = 2166136261u;
+    body = 0;
+    esp_http_client_config_t cfg = {
+        .url = url, .crt_bundle_attach = esp_crt_bundle_attach, .event_handler = on_http, .timeout_ms = 30000};
+    int64_t start = esp_timer_get_time();
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    esp_err_t err = c ? esp_http_client_perform(c) : ESP_ERR_NO_MEM;
+    int64_t end = esp_timer_get_time();
+    int tls = 0, flags = 0;
+    if (c) {
+        esp_http_client_get_and_clear_last_tls_error(c, &tls, &flags);
+    }
+    // GET,result,http_status,bytes,fnv1a,first_byte_ms,total_ms,tls_error,cert_flags
+    printf("GET,%s,%d,%u,%08" PRIx32 ",%lld,%lld,-0x%x,0x%x\n", esp_err_to_name(err),
+           c ? esp_http_client_get_status_code(c) : 0, (unsigned)body, hash,
+           body ? (first_byte_us - start) / 1000 : -1, (end - start) / 1000, tls, flags);
+    esp_http_client_cleanup(c);
+}
+
+static void sntp(const char *host)
+{
+    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(host);
+    int64_t start = esp_timer_get_time();
+    esp_err_t err = esp_netif_sntp_init(&cfg);
+    if (err == ESP_OK) {
+        err = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(15000));
+    }
+    time_t now = time(NULL);
+    printf("SNTP,%s,%lld,%lld\n", esp_err_to_name(err), (long long)now, (esp_timer_get_time() - start) / 1000);
+    esp_netif_sntp_deinit();
+}
+
+static void status(void)
+{
+    pocketnic_status_t s;
+    pocketnic_get_status(&s);
+    esp_netif_t *d = esp_netif_get_default_netif();
+    printf("STATUS,up=%d,default=%s,att=%u,interval_us=%u,heap=%u,min_heap=%u,largest=%u\n", s.up,
+           d ? esp_netif_get_desc(d) : "none", s.att_payload, s.conn_interval_us_div_1250 * 1250,
+           heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+           heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    printf("LINK,tx=%" PRIu32 "/%" PRIu32 ",rx=%" PRIu32 "/%" PRIu32 ",gaps=%" PRIu32 ",dups=%" PRIu32 ",bad=%" PRIu32
+           "/%" PRIu32 ",sessions=%" PRIu32 ",faults=%" PRIu32 ",blocked=%" PRIu32 "/%" PRIu32 ",drops=%" PRIu32 "/%" PRIu32
+           "/%" PRIu32 "/%" PRIu32 "\n",
+           s.link.tx_packets, s.link.tx_fragments, s.link.rx_packets, s.link.rx_fragments, s.link.rx_gaps,
+           s.link.rx_duplicates, s.link.rx_bad_packets, s.link.rx_bad_pdus, s.link.sessions, s.link.faults,
+           s.link.tx_blocked_credit, s.link.tx_blocked_radio, s.tx_queue_full, s.tx_foreign_source, s.rx_queue_full,
+           s.rx_no_memory);
+}
+
+static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    printf("%s,%lld\n", id == POCKETNIC_EVENT_UP ? "UP" : "DOWN", esp_timer_get_time() / 1000);
+}
+
+void app_main(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+    usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+    usb_serial_jtag_vfs_use_driver();
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    ESP_ERROR_CHECK(esp_event_handler_register(POCKETNIC_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
+    pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(pocketnic_start(&cfg));
+
+    static char line[300], arg[280];
+    while (true) {
+        if (!fgets(line, sizeof(line), stdin)) {
+            clearerr(stdin);
+            vTaskDelay(pdMS_TO_TICKS(50));
+        } else if (sscanf(line, "get %279s", arg) == 1) {
+            get(arg);
+        } else if (sscanf(line, "sntp %279s", arg) == 1) {
+            sntp(arg);
+        } else if (strncmp(line, "status", 6) == 0) {
+            status();
+        }
+    }
+}

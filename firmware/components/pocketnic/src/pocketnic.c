@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: Apache-2.0
+// ESP-NETIF driver and BLE transport around pnic_link.
+//
+// Three contexts meet here. The NimBLE host task and lwIP only copy data into
+// queues. A worker task owns the link state and does everything else.
+//
+// NOT YET ENCRYPTED: the characteristics accept any central. Bonding and
+// encryption must be in place before this is used outside development.
+#include "pocketnic.h"
+
+#include <stdatomic.h>
+#include <string.h>
+
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_netif_net_stack.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/message_buffer.h"
+#include "freertos/task.h"
+#include "host/ble_hs.h"
+#include "host/util/util.h"
+#include "lwip/esp_netif_net_stack.h"
+#include "lwip/pbuf.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
+
+ESP_EVENT_DEFINE_BASE(POCKETNIC_EVENT);
+
+static const char *TAG = "pocketnic";
+
+enum {
+    IP_MTU = 1280,
+    PDU_MAX = 244,      // fills one LE data packet: 251 - 4 (L2CAP) - 3 (ATT)
+    WINDOW = 16,        // fragments the phone may have outstanding
+    RX_QUEUE = (WINDOW + 8) * (PDU_MAX + 1 + 4),  // window, plus room for control
+    RX_RESERVE = 64,    // kept free for connection events
+    TX_QUEUE = 8 * 1024,
+    RADIO_RETRY_MS = 5,
+    SESSION_WAIT_MS = 10000,  // then a central without a session is disconnected
+    SPARE_MBUFS = 6,    // left for the BLE host's own responses
+};
+
+// First byte of every item in the receive queue.
+enum { ITEM_PDU, ITEM_OPEN, ITEM_CLOSED, ITEM_ATT };
+
+// 7E570101-2C4B-4B0E-9A53-6F1D0C9E4A10 (service), ...02 to phone, ...03 to board.
+#define PNIC_UUID(n) \
+    BLE_UUID128_INIT(0x10, 0x4a, 0x9e, 0x0c, 0x1d, 0x6f, 0x53, 0x9a, 0x0e, 0x4b, 0x4b, 0x2c, n, 0x01, 0x57, 0x7e)
+static const ble_uuid128_t SERVICE = PNIC_UUID(0x01);
+static const ble_uuid128_t TO_PHONE = PNIC_UUID(0x02);
+static const ble_uuid128_t TO_BOARD = PNIC_UUID(0x03);
+
+static struct {
+    pocketnic_config_t cfg;
+    esp_netif_t *netif;
+    TaskHandle_t worker;
+    MessageBufferHandle_t rx, tx;
+    pnic_link_t link;
+    uint8_t reassembly[IP_MTU], sending[IP_MTU];
+    uint16_t to_phone_handle;
+    uint8_t own_addr_type;
+    bool netif_up, radio_busy;
+    atomic_uint_fast16_t conn, interval;
+    atomic_uint_fast32_t idle_since;  // tick when a central connected or lost its session
+    atomic_uint_fast32_t board_ip;  // network byte order, 0 while down
+    atomic_uint_fast32_t tx_full, tx_foreign, rx_full, rx_nomem;
+} s;
+
+// ---- lwIP side ---------------------------------------------------------------
+
+static err_t netif_output(struct netif *netif, struct pbuf *p, const ip4_addr_t *next_hop)
+{
+    if (p->tot_len > IP_MTU || p->tot_len < 20) {
+        return ERR_BUF;
+    }
+    uint32_t src;
+    if (pbuf_copy_partial(p, &src, 4, 12) != 4 || src != atomic_load(&s.board_ip)) {
+        // A socket opened on another interface must not leak through this one.
+        atomic_fetch_add(&s.tx_foreign, 1);
+        return ERR_RTE;
+    }
+    esp_err_t err;
+    if (!p->next) {
+        err = esp_netif_transmit(netif->state, p->payload, p->len);
+    } else {
+        struct pbuf *flat = pbuf_clone(PBUF_RAW, PBUF_RAM, p);
+        if (!flat) {
+            return ERR_MEM;
+        }
+        err = esp_netif_transmit(netif->state, flat->payload, flat->len);
+        pbuf_free(flat);
+    }
+    return err == ESP_OK ? ERR_OK : ERR_MEM;
+}
+
+static err_t ble_netif_init(struct netif *netif)
+{
+    netif->name[0] = 'b';
+    netif->name[1] = 'l';
+    netif->mtu = IP_MTU;
+    netif->output = netif_output;
+    return ERR_OK;
+}
+
+static esp_err_t ble_netif_input(void *h, void *buffer, size_t len, void *eb)
+{
+    struct netif *netif = h;
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, len, PBUF_RAM);
+    if (!p) {
+        return ESP_ERR_NO_MEM;
+    }
+    pbuf_take(p, buffer, len);
+    if (netif->input(p, netif) != ERR_OK) {
+        pbuf_free(p);
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+// Runs under the lwIP lock, so there is a single writer.
+static esp_err_t driver_transmit(void *h, void *buffer, size_t len)
+{
+    if (xMessageBufferSend(s.tx, buffer, len, 0) != len) {
+        atomic_fetch_add(&s.tx_full, 1);
+        return ESP_ERR_NO_MEM;
+    }
+    xTaskNotifyGive(s.worker);
+    return ESP_OK;
+}
+
+// ---- Link callbacks (worker task) ----------------------------------------------
+
+static bool link_send(void *ctx, const uint8_t *pdu, size_t len)
+{
+    s.radio_busy = true;
+    if (os_msys_num_free() <= SPARE_MBUFS) {
+        return false;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(pdu, len);
+    if (!om || ble_gatts_notify_custom(atomic_load(&s.conn), s.to_phone_handle, om) != 0) {
+        return false;
+    }
+    s.radio_busy = false;
+    return true;
+}
+
+static void link_packet(void *ctx, const uint8_t *ip, size_t len)
+{
+    if (s.netif_up && esp_netif_receive(s.netif, (void *)ip, len, NULL) != ESP_OK) {
+        atomic_fetch_add(&s.rx_nomem, 1);
+    }
+}
+
+static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
+{
+    bool usable = up && c->upstream;
+    atomic_store(&s.idle_since, xTaskGetTickCount());
+    ESP_LOGI(TAG, "session %s, phone %s, reason %d", up ? "up" : "down", c->upstream ? "online" : "offline", reason);
+    if (usable && !s.netif_up) {
+        esp_netif_ip_info_t ip = {.netmask.addr = esp_netif_htonl(c->prefix ? ~0u << (32 - c->prefix) : 0)};
+        memcpy(&ip.ip.addr, c->board_ip, 4);
+        memcpy(&ip.gw.addr, c->gateway_ip, 4);
+        esp_netif_dns_info_t dns = {.ip.type = ESP_IPADDR_TYPE_V4};
+        memcpy(&dns.ip.u_addr.ip4.addr, c->dns_ip, 4);
+        xMessageBufferReset(s.tx);
+        atomic_store(&s.board_ip, ip.ip.addr);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_ip_info(s.netif, &ip));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_mtu(s.netif, c->ip_mtu));
+        esp_netif_action_connected(s.netif, NULL, 0, NULL);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &dns));
+        s.netif_up = true;
+        esp_event_post(POCKETNIC_EVENT, POCKETNIC_EVENT_UP, NULL, 0, pdMS_TO_TICKS(100));
+    } else if (!usable && s.netif_up) {
+        s.netif_up = false;
+        atomic_store(&s.board_ip, 0);
+        // Clears the address, which makes lwIP abort this interface's connections.
+        esp_netif_action_disconnected(s.netif, NULL, 0, NULL);
+        esp_event_post(POCKETNIC_EVENT, POCKETNIC_EVENT_DOWN, NULL, 0, pdMS_TO_TICKS(100));
+    }
+}
+
+static void worker(void *arg)
+{
+    static uint8_t item[1 + PDU_MAX];
+    while (true) {
+        uint16_t conn = atomic_load(&s.conn);
+        bool waiting = conn != BLE_HS_CONN_HANDLE_NONE && !s.link.up;
+        ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1
+                                 : waiting    ? pdMS_TO_TICKS(1000)
+                                              : portMAX_DELAY);
+        // Another app or phone must not be able to occupy the board by just connecting.
+        if (waiting && !s.link.up && xTaskGetTickCount() - atomic_load(&s.idle_since) > pdMS_TO_TICKS(SESSION_WAIT_MS)) {
+            ESP_LOGW(TAG, "no session, disconnecting");
+            atomic_store(&s.idle_since, xTaskGetTickCount());
+            ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        }
+        s.radio_busy = false;
+        bool more;
+        do {
+            more = false;
+            size_t n = xMessageBufferReceive(s.rx, item, sizeof(item), 0);
+            if (n) {
+                more = true;
+                switch (item[0]) {
+                case ITEM_PDU: pnic_link_receive(&s.link, item + 1, n - 1); break;
+                case ITEM_OPEN: pnic_link_connected(&s.link, item[1]); break;
+                case ITEM_ATT: pnic_link_set_pdu_max(&s.link, item[1]); break;
+                case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
+                }
+            }
+            if (s.netif_up && pnic_link_tx_idle(&s.link)) {
+                size_t len = xMessageBufferReceive(s.tx, s.sending, sizeof(s.sending), 0);
+                if (len) {
+                    more |= pnic_link_transmit(&s.link, s.sending, len);
+                }
+            }
+            pnic_link_poll(&s.link);
+        } while (more && !s.radio_busy);
+        // A packet may still be waiting while credit or the radio blocks us; the
+        // next CREDIT or the retry timer brings us back here.
+    }
+}
+
+// ---- BLE side (NimBLE host task) -------------------------------------------------
+
+static void queue_event(uint8_t kind, uint8_t value)
+{
+    uint8_t item[2] = {kind, value};
+    if (xMessageBufferSend(s.rx, item, sizeof(item), 0) != sizeof(item)) {
+        ESP_LOGE(TAG, "connection event lost");
+    }
+    xTaskNotifyGive(s.worker);
+}
+
+static uint8_t att_payload(uint16_t conn)
+{
+    uint16_t mtu = ble_att_mtu(conn);
+    return mtu < 3 ? 0 : mtu - 3 > PDU_MAX ? PDU_MAX : mtu - 3;
+}
+
+static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    static uint8_t item[1 + PDU_MAX];
+    uint16_t len = 0;
+    item[0] = ITEM_PDU;
+    if (OS_MBUF_PKTLEN(ctxt->om) > PDU_MAX || ble_hs_mbuf_to_flat(ctxt->om, item + 1, PDU_MAX, &len) != 0) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    if (xMessageBufferSpacesAvailable(s.rx) < len + 1 + 4 + RX_RESERVE ||
+        xMessageBufferSend(s.rx, item, len + 1, 0) != len + 1) {
+        atomic_fetch_add(&s.rx_full, 1);  // the link sees a gap and drops the packet
+        return 0;
+    }
+    xTaskNotifyGive(s.worker);
+    return 0;
+}
+
+static const struct ble_gatt_svc_def SERVICES[] = {
+    {.type = BLE_GATT_SVC_TYPE_PRIMARY,
+     .uuid = &SERVICE.u,
+     .characteristics =
+         (struct ble_gatt_chr_def[]){
+             {.uuid = &TO_PHONE.u, .access_cb = on_access, .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &s.to_phone_handle},
+             {.uuid = &TO_BOARD.u, .access_cb = on_access, .flags = BLE_GATT_CHR_F_WRITE_NO_RSP},
+             {0}}},
+    {0}};
+
+static int on_gap(struct ble_gap_event *event, void *arg);
+
+static void advertise(void)
+{
+    struct ble_hs_adv_fields fields = {
+        .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
+        .uuids128 = &SERVICE, .num_uuids128 = 1, .uuids128_is_complete = 1,
+        .name = (const uint8_t *)s.cfg.device_name, .name_len = strlen(s.cfg.device_name), .name_is_complete = 1,
+    };
+    // 152.5 ms: one of the intervals Apple recommends.
+    struct ble_gap_adv_params params = {.conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN,
+                                        .itvl_min = 244, .itvl_max = 244};
+    int rc = ble_gap_adv_set_fields(&fields);
+    if (rc == 0) {
+        rc = ble_gap_adv_start(s.own_addr_type, NULL, BLE_HS_FOREVER, &params, on_gap, NULL);
+    }
+    if (rc != 0) {
+        ESP_LOGE(TAG, "advertising failed, rc=%d", rc);
+    }
+}
+
+static void note_interval(uint16_t conn)
+{
+    struct ble_gap_conn_desc d;
+    if (ble_gap_conn_find(conn, &d) == 0) {
+        atomic_store(&s.interval, d.conn_itvl);
+        ESP_LOGI(TAG, "connection interval %d us, latency %d", d.conn_itvl * 1250, d.conn_latency);
+    }
+}
+
+static int on_gap(struct ble_gap_event *event, void *arg)
+{
+    switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT:
+        if (event->connect.status != 0) {
+            advertise();
+            break;
+        }
+        atomic_store(&s.idle_since, xTaskGetTickCount());
+        atomic_store(&s.conn, event->connect.conn_handle);
+        xTaskNotifyGive(s.worker);
+        note_interval(event->connect.conn_handle);
+        // Requests only; the phone decides.
+        ble_gap_set_data_len(event->connect.conn_handle, 251, 2120);
+        ble_gap_set_prefered_le_phy(event->connect.conn_handle, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
+        ble_gap_update_params(event->connect.conn_handle,
+                              &(struct ble_gap_upd_params){.itvl_min = 12, .itvl_max = 24, .supervision_timeout = 400});
+        break;
+    case BLE_GAP_EVENT_DISCONNECT:
+        ESP_LOGI(TAG, "disconnected, reason 0x%x", event->disconnect.reason);
+        atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+        queue_event(ITEM_CLOSED, 0);
+        advertise();
+        break;
+    case BLE_GAP_EVENT_CONN_UPDATE:
+        note_interval(event->conn_update.conn_handle);
+        break;
+    case BLE_GAP_EVENT_MTU:
+        queue_event(ITEM_ATT, att_payload(event->mtu.conn_handle));
+        break;
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        if (event->subscribe.attr_handle == s.to_phone_handle) {
+            if (event->subscribe.cur_notify) {
+                queue_event(ITEM_OPEN, att_payload(event->subscribe.conn_handle));
+            } else {
+                queue_event(ITEM_CLOSED, 0);
+            }
+        }
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+static void on_sync(void)
+{
+    // A fixed address of our own, derived from the chip's. Phones that remember
+    // this chip from other firmware then do not reconnect to PocketNIC.
+    uint8_t addr[6];
+    int rc = ble_hs_util_ensure_addr(0);
+    rc = rc ? rc : ble_hs_id_copy_addr(BLE_ADDR_PUBLIC, addr, NULL);
+    addr[0] ^= 0x50;
+    addr[5] |= 0xc0;  // marks a static random address
+    rc = rc ? rc : ble_hs_id_set_rnd(addr);
+    s.own_addr_type = BLE_OWN_ADDR_RANDOM;
+    if (rc != 0) {
+        ESP_LOGE(TAG, "no usable BLE address");
+        return;
+    }
+    advertise();
+}
+
+static void on_reset(int reason) { ESP_LOGE(TAG, "BLE host reset, reason %d", reason); }
+
+static void host_task(void *arg)
+{
+    nimble_port_run();
+    nimble_port_freertos_deinit();
+}
+
+// ---- Public API --------------------------------------------------------------------
+
+static esp_err_t create_netif(void)
+{
+    static const struct esp_netif_netstack_config STACK = {.lwip = {.init_fn = ble_netif_init, .input_fn = ble_netif_input}};
+    const esp_netif_inherent_config_t base = {
+        .if_key = "BLE_POCKETNIC", .if_desc = "ble", .route_prio = s.cfg.route_prio, .mtu = IP_MTU};
+    const esp_netif_driver_ifconfig_t driver = {.handle = &s, .transmit = driver_transmit};
+    const esp_netif_config_t cfg = {.base = &base, .driver = &driver, .stack = &STACK};
+    s.netif = esp_netif_new(&cfg);
+    ESP_RETURN_ON_FALSE(s.netif, ESP_ERR_NO_MEM, TAG, "cannot create the interface");
+    esp_netif_action_start(s.netif, NULL, 0, NULL);
+    return ESP_OK;
+}
+
+esp_err_t pocketnic_start(const pocketnic_config_t *config)
+{
+    static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state};
+    ESP_RETURN_ON_FALSE(!s.worker, ESP_ERR_INVALID_STATE, TAG, "already started");
+    ESP_RETURN_ON_FALSE(config && config->device_name && strlen(config->device_name) <= 8, ESP_ERR_INVALID_ARG, TAG,
+                        "device name is missing or longer than 8 bytes");
+    s.cfg = *config;
+    atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+    s.rx = xMessageBufferCreate(RX_QUEUE);
+    s.tx = xMessageBufferCreate(TX_QUEUE);
+    ESP_RETURN_ON_FALSE(s.rx && s.tx, ESP_ERR_NO_MEM, TAG, "no memory for queues");
+    pnic_link_init(&s.link, PNIC_BOARD, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
+    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
+                        "cannot create the task");
+    ESP_RETURN_ON_ERROR(create_netif(), TAG, "interface");
+
+    ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "BLE");
+    ble_hs_cfg.sync_cb = on_sync;
+    ble_hs_cfg.reset_cb = on_reset;
+    ble_svc_gap_init();
+    ble_svc_gatt_init();
+    int rc = ble_gatts_count_cfg(SERVICES);
+    rc = rc ? rc : ble_gatts_add_svcs(SERVICES);
+    rc = rc ? rc : ble_svc_gap_device_name_set(s.cfg.device_name);
+    rc = rc ? rc : ble_att_set_preferred_mtu(PDU_MAX + 3);
+    ESP_RETURN_ON_FALSE(rc == 0, ESP_FAIL, TAG, "BLE service setup failed, rc=%d", rc);
+    nimble_port_freertos_init(host_task);
+    return ESP_OK;
+}
+
+esp_netif_t *pocketnic_netif(void) { return s.netif; }
+
+void pocketnic_get_status(pocketnic_status_t *out)
+{
+    // Counters are read without a lock: each is one aligned word.
+    *out = (pocketnic_status_t){
+        .link = s.link.stats, .tx_queue_full = atomic_load(&s.tx_full), .tx_foreign_source = atomic_load(&s.tx_foreign),
+        .rx_queue_full = atomic_load(&s.rx_full), .rx_no_memory = atomic_load(&s.rx_nomem), .att_payload = s.link.pdu_max,
+        .conn_interval_us_div_1250 = atomic_load(&s.interval), .connected = s.link.connected, .up = s.netif_up};
+}
