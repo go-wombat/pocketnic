@@ -1,55 +1,138 @@
 # PocketNIC
 
-A network interface for the ESP32-S3 whose internet connection is a phone over Bluetooth LE. Ordinary ESP-IDF code (`esp_http_client`, sockets, SNTP) runs unchanged. TLS ends on the board, so the phone cannot read HTTPS traffic.
+Internet for an ESP32-S3 through a nearby phone, over Bluetooth LE. No Wi-Fi password, no SIM card, no server in between.
 
-> **Early development. Do not use it in a product.** The board pairs with one phone and encrypts the link. This works with an iPhone, and a second device was refused.
+PocketNIC adds a normal network interface to ESP-IDF. Your existing code (`esp_http_client`, WebSocket, MQTT, SNTP, sockets) works without changes.
 
-This repository holds the ESP32 component and the link protocol. The phone side is a separate app, which is not available yet.
-
-## Use
-
-```c
-#include "pocketnic.h"
-
-// After nvs_flash_init(), esp_netif_init() and esp_event_loop_create_default():
-pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
-ESP_ERROR_CHECK(pocketnic_start(&cfg));
-// Wait for POCKETNIC_EVENT_UP, then use the network as usual.
+```text
+your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ```
 
-Requires ESP-IDF 6.0 with NimBLE; see [`sdkconfig.defaults`](firmware/examples/client_suite/sdkconfig.defaults). PSRAM is not needed.
+> **Early development. Do not use it in a product yet.** The phone side is a separate iPhone app that is not available yet. Without it you can build this code, but the board will not get online, unless you write your own phone side from the [protocol description](docs/link-protocol.md).
+
+## What works
+
+Tested with an ESP32-S3 and an iPhone on iOS 27.3:
+
+- HTTPS, secure WebSocket (WSS), MQTT over TLS, and SNTP
+- the phone locked in a pocket: after 15 minutes of silence, the next request went through
+- reconnecting by itself after the board restarts
+- one owner: the board pairs with one phone and refuses others
+
+## Privacy
+
+HTTPS, WSS and MQTT over TLS are encrypted between your board and the server. The phone passes the data on but cannot read it. It can see which servers the board talks to, and it can read anything you send without TLS.
+
+The Bluetooth connection is encrypted as well. One known gap: an attacker who is nearby and active during the very first pairing could interfere with it. See [Security](docs/link-protocol.md#security).
+
+## Add it to your project
+
+You need ESP-IDF 6.0 and an ESP32-S3. PSRAM is not needed.
+
+1. In `main/idf_component.yml`:
+
+   ```yaml
+   dependencies:
+     pocketnic:
+       git: https://github.com/go-wombat/pocketnic.git
+       path: firmware/components/pocketnic
+   ```
+
+2. In `sdkconfig.defaults`:
+
+   ```ini
+   CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+   CONFIG_BT_ENABLED=y
+   CONFIG_BT_BLUEDROID_ENABLED=n
+   CONFIG_BT_NIMBLE_ENABLED=y
+   CONFIG_BT_NIMBLE_NVS_PERSIST=y
+   CONFIG_BT_NIMBLE_SM_LEGACY=n
+   ```
+
+3. In your code:
+
+   ```c
+   #include "esp_event.h"
+   #include "esp_netif.h"
+   #include "nvs_flash.h"
+   #include "pocketnic.h"
+
+   static void on_up(void *arg, esp_event_base_t base, int32_t id, void *data)
+   {
+       // Online. Tell your own task to start its requests; do not block here.
+   }
+
+   void app_main(void)
+   {
+       ESP_ERROR_CHECK(nvs_flash_init());
+       ESP_ERROR_CHECK(esp_netif_init());
+       ESP_ERROR_CHECK(esp_event_loop_create_default());
+       ESP_ERROR_CHECK(esp_event_handler_register(POCKETNIC_EVENT, POCKETNIC_EVENT_UP, on_up, NULL));
+
+       pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
+       ESP_ERROR_CHECK(pocketnic_start(&cfg));
+   }
+   ```
+
+Set the clock with SNTP before your first TLS connection if you check certificate dates. The [example](firmware/examples/client_suite/main/main.c) shows how.
+
+## Try the example
 
 ```bash
-cd firmware/examples/client_suite
+git clone https://github.com/go-wombat/pocketnic.git
+cd pocketnic/firmware/examples/client_suite
+idf.py set-target esp32s3
 idf.py build flash monitor
 ```
 
+It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE` for others. Type a command in the monitor:
+
+| Command | What it does |
+|---|---|
+| `status` | shows connection, pairing and memory |
+| `sntp time.apple.com` | sets the clock; run it first |
+| `get https://api.github.com/zen` | makes an HTTPS request |
+| `ws wss://echo.websocket.org/ 10 64 0` | sends 10 WebSocket messages of 64 bytes and checks the replies |
+| `mqtt mqtts://broker.emqx.io:8883 10 64 0` | does the same over MQTT |
+| `forget` | forgets the paired phone |
+
 ## Change the phone
 
-The board accepts only the phone it was paired with. In the example, hold the BOOT button for 5 seconds to forget that phone; the next one can then pair. In your own firmware, call `pocketnic_forget_phone()`, and only for someone holding the device.
+The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while the example is running (new, not yet tried on a board), or use the `forget` command.
 
-## Contents
+In your own firmware, call `pocketnic_forget_phone()`. Offer it only to someone holding the device, for example through a button.
 
-| Path | Contents |
-|---|---|
-| `firmware/components/pocketnic` | ESP-IDF component |
-| `firmware/examples/client_suite` | HTTPS, WebSocket, MQTT and SNTP with Wi-Fi never started |
-| `docs/link-protocol.md` | protocol between board and phone |
-| `tools/test.sh` | host tests, no hardware needed |
-| `tools/net_test.py` | runs checks on a real board over USB |
+## Speed
 
-## Measured on an ESP32-S3
+Measured with an encrypted connection through an iPhone:
 
 | | |
 |---|---|
-| Download speed | about 22 KiB/s, not tuned |
-| HTTPS request, 6.5 KB, new connection | about 1.2 s; 2.9 s with ECDSA P-384 certificates |
-| WebSocket echo, 100 B / 3000 B | 0.2 s / 0.5 s |
-| MQTT echo, 100 B / 3000 B | 0.3 s / 0.5 to 0.7 s |
-| Free internal RAM, lowest point | 180 KB |
+| 76 KB download, new HTTPS connection | 1.9 to 2.3 s |
+| Small HTTPS request, new connection | 2.3 to 2.9 s |
+| WebSocket echo, 64 bytes | 0.15 to 0.3 s |
+| MQTT echo, 64 bytes | 0.15 to 0.35 s |
+| Free internal RAM, lowest point in the example | about 180 KB |
 
-Measured with a Mac as the gateway. Not tested yet: Wi-Fi and Bluetooth together, other ESP32 chips.
+Most of a small request is the TLS setup, so keep a connection open if you send often.
+
+## Limits
+
+- IPv4 only on the board. Connections start from the board; nothing can connect to it from outside.
+- Servers on the phone's local network cannot be reached.
+- If the Bluetooth connection drops, open connections close. Your code has to connect again.
+- Not tested yet: Wi-Fi and Bluetooth together, other ESP32 chips, silence of several hours.
+
+## In this repository
+
+| Path | Contents |
+|---|---|
+| [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component |
+| [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
+| [`docs/link-protocol.md`](docs/link-protocol.md) | the protocol between board and phone |
+| `tools/test.sh` | protocol tests that run without a board |
+| `tools/net_test.py` | checks a real board over USB |
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE)
