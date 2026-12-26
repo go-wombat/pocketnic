@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+set(COMPONENTS main)
+set(EXTRA_COMPONENT_DIRS ../common ../../components)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(desk_friend)
