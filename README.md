@@ -24,6 +24,10 @@ cd firmware/examples/client_suite
 idf.py build flash monitor
 ```
 
+## Change the phone
+
+The board accepts only the phone it was paired with. In the example, hold the BOOT button for 5 seconds to forget that phone; the next one can then pair. In your own firmware, call `pocketnic_forget_phone()`, and only for someone holding the device.
+
 ## Contents
 
 | Path | Contents |

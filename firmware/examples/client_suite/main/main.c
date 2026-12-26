@@ -3,12 +3,14 @@
 //
 // Console: "sntp <host>", "get <url>", "status", "forget",
 //          "ws <url> <count> <bytes> <hold_s>", "mqtt <url> <count> <bytes> <hold_s>".
+// Holding BOOT for 5 s does the same as "forget".
 
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
+#include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_crt_bundle.h"
@@ -23,6 +25,10 @@
 #include "nvs_flash.h"
 #include "pocketnic.h"
 #include "realtime.h"
+
+#define BUTTON GPIO_NUM_0  // BOOT, low while pressed
+#define BUTTON_POLL_MS 100
+#define BUTTON_HOLD_MS 5000
 
 // FNV-1a over the body, to compare with the same download made elsewhere.
 static uint32_t hash;
@@ -100,6 +106,32 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     printf("%s,%lld\n", id == POCKETNIC_EVENT_UP ? "UP" : "DOWN", esp_timer_get_time() / 1000);
 }
 
+static void forget(void)
+{
+    printf("FORGET,%s\n", esp_err_to_name(pocketnic_forget_phone()));
+}
+
+// Runs in the timer task, so it works while a request blocks the console.
+static void on_button_poll(void *arg)
+{
+    static int held_ms;
+    if (gpio_get_level(BUTTON)) {
+        held_ms = 0;
+    } else if (held_ms < BUTTON_HOLD_MS && (held_ms += BUTTON_POLL_MS) == BUTTON_HOLD_MS) {
+        forget();  // once per press
+    }
+}
+
+static void start_button(void)
+{
+    gpio_config_t pin = {.pin_bit_mask = 1ULL << BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    ESP_ERROR_CHECK(gpio_config(&pin));
+    esp_timer_create_args_t args = {.callback = on_button_poll, .name = "button", .skip_unhandled_events = true};
+    esp_timer_handle_t timer;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, BUTTON_POLL_MS * 1000));
+}
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -117,6 +149,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_handler_register(POCKETNIC_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
     pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
+    start_button();
 
     static char line[300], arg[280];
     unsigned count, size, hold;
@@ -133,7 +166,7 @@ void app_main(void)
         } else if (sscanf(line, "mqtt %279s %u %u %u", arg, &count, &size, &hold) == 4) {
             mqtt_test(arg, count, size, hold);
         } else if (strncmp(line, "forget", 6) == 0) {
-            printf("FORGET,%s\n", esp_err_to_name(pocketnic_forget_phone()));
+            forget();
         } else if (strncmp(line, "status", 6) == 0) {
             status();
         }
