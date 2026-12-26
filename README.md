@@ -98,7 +98,7 @@ It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE
 
 ## See errors without a cable
 
-The app has a Builder mode with a live log. PocketNIC reports Bluetooth trouble, damaged or lost packets, and crashes by itself. Add one line to see failed requests, HTTP errors and retries:
+The app has a Developer mode with a live log. PocketNIC reports Bluetooth trouble, damaged or lost packets, and crashes by itself. Add one line to see failed requests, HTTP errors and retries:
 
 ```c
 #include "pocketnic_http.h"  // needs esp_http_client in your REQUIRES

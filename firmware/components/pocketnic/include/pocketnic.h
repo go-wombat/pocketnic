@@ -49,7 +49,7 @@ esp_netif_t *pocketnic_netif(void);
 void pocketnic_get_status(pocketnic_status_t *status);
 
 // ---- Reports ----
-// Short lines that the phone app shows in its Builder mode. PocketNIC itself
+// Short lines that the phone app shows in its Developer mode. PocketNIC itself
 // reports Bluetooth trouble, damaged or lost packets and crashes; add your own
 // below. They wait while the phone is away, the newest 12 are kept, and only the
 // paired phone gets them. Callable from any task, not from an interrupt.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Lines for the app's Builder mode: a small queue that any task may fill and the
+// Lines for the app's Developer mode: a small queue that any task may fill and the
 // PocketNIC worker empties.
 #include "report.h"
 
