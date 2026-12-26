@@ -26,8 +26,9 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
-#include "report.h"
 #include "services/gatt/ble_svc_gatt.h"
+
+#include "report.h"
 
 #if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
 #define SECURE 0
@@ -232,9 +233,47 @@ static bool report_losses(void)
     return false;
 }
 
-static void worker(void *arg)
+// Another app or phone must not be able to occupy the board by just connecting.
+static void drop_silent_phone(uint16_t conn)
+{
+    TickType_t limit = pdMS_TO_TICKS(SECURE && !atomic_load(&s.paired) ? PAIRING_WAIT_MS : SESSION_WAIT_MS);
+    if (xTaskGetTickCount() - atomic_load(&s.idle_since) > limit) {
+        ESP_LOGW(TAG, "no session, disconnecting");
+        pocketnic_report(true, "A phone connected but did not start PocketNIC, disconnected it");
+        atomic_store(&s.idle_since, xTaskGetTickCount());
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
+// Handles one PDU or connection event. Returns false if there is none.
+static bool receive_one(void)
 {
     static uint8_t item[1 + PDU_MAX];
+    size_t n = xMessageBufferReceive(s.rx, item, sizeof(item), 0);
+    if (!n) {
+        return false;
+    }
+    switch (item[0]) {
+    case ITEM_PDU: pnic_link_receive(&s.link, item + 1, n - 1); break;
+    case ITEM_OPEN: pnic_link_connected(&s.link, item[1]); break;
+    case ITEM_ATT: pnic_link_set_pdu_max(&s.link, item[1]); break;
+    case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
+    }
+    return true;
+}
+
+// Hands the next IP packet to the link if it is free. Returns true if one went out.
+static bool send_one(void)
+{
+    if (!s.netif_up || !pnic_link_tx_idle(&s.link)) {
+        return false;
+    }
+    size_t len = xMessageBufferReceive(s.tx, s.sending, sizeof(s.sending), 0);
+    return len && pnic_link_transmit(&s.link, s.sending, len);
+}
+
+static void worker(void *arg)
+{
     bool losses = false;
     while (true) {
         uint16_t conn = atomic_load(&s.conn);
@@ -242,34 +281,14 @@ static void worker(void *arg)
         ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1
                                  : waiting || losses ? pdMS_TO_TICKS(1000)
                                               : portMAX_DELAY);
-        // Another app or phone must not be able to occupy the board by just connecting.
-        TickType_t limit = pdMS_TO_TICKS(SECURE && !atomic_load(&s.paired) ? PAIRING_WAIT_MS : SESSION_WAIT_MS);
-        if (waiting && !s.link.up && xTaskGetTickCount() - atomic_load(&s.idle_since) > limit) {
-            ESP_LOGW(TAG, "no session, disconnecting");
-            pocketnic_report(true, "A phone connected but did not start PocketNIC, disconnected it");
-            atomic_store(&s.idle_since, xTaskGetTickCount());
-            ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        if (waiting && !s.link.up) {
+            drop_silent_phone(conn);
         }
         s.radio_busy = false;
         bool more;
         do {
-            more = false;
-            size_t n = xMessageBufferReceive(s.rx, item, sizeof(item), 0);
-            if (n) {
-                more = true;
-                switch (item[0]) {
-                case ITEM_PDU: pnic_link_receive(&s.link, item + 1, n - 1); break;
-                case ITEM_OPEN: pnic_link_connected(&s.link, item[1]); break;
-                case ITEM_ATT: pnic_link_set_pdu_max(&s.link, item[1]); break;
-                case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
-                }
-            }
-            if (s.netif_up && pnic_link_tx_idle(&s.link)) {
-                size_t len = xMessageBufferReceive(s.tx, s.sending, sizeof(s.sending), 0);
-                if (len) {
-                    more |= pnic_link_transmit(&s.link, s.sending, len);
-                }
-            }
+            more = receive_one();
+            more |= send_one();
             pnic_link_poll(&s.link);
             // Between packets, so that a report never delays one that is already going out.
             if (pnic_link_tx_idle(&s.link)) {
@@ -394,34 +413,43 @@ static void note_interval(uint16_t conn)
     }
 }
 
+static void on_connect(uint16_t conn)
+{
+    atomic_store(&s.idle_since, xTaskGetTickCount());
+    atomic_store(&s.secure, !SECURE);
+    atomic_store(&s.conn, conn);
+    xTaskNotifyGive(s.worker);
+    note_interval(conn);
+    // Requests only; the phone decides.
+    ble_gap_set_data_len(conn, 251, 2120);
+    ble_gap_set_prefered_le_phy(conn, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
+    ble_gap_update_params(conn, &(struct ble_gap_upd_params){.itvl_min = 12, .itvl_max = 24, .supervision_timeout = 400});
+}
+
+static void on_disconnect(int reason)
+{
+    ESP_LOGI(TAG, "disconnected, reason 0x%x", reason);
+    if (atomic_load(&s.secure)) {  // strangers are not worth a line
+        report_disconnect(reason);
+    }
+    atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+    atomic_store(&s.secure, false);
+    queue_event(ITEM_CLOSED, 0);
+    advertise(true);
+}
+
 static int on_gap(struct ble_gap_event *event, void *arg)
 {
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
-        if (event->connect.status != 0) {
+        if (event->connect.status == 0) {
+            on_connect(event->connect.conn_handle);
+        } else {
             advertise(true);
-            break;
         }
-        atomic_store(&s.idle_since, xTaskGetTickCount());
-        atomic_store(&s.secure, !SECURE);
-        atomic_store(&s.conn, event->connect.conn_handle);
-        xTaskNotifyGive(s.worker);
-        note_interval(event->connect.conn_handle);
-        // Requests only; the phone decides.
-        ble_gap_set_data_len(event->connect.conn_handle, 251, 2120);
-        ble_gap_set_prefered_le_phy(event->connect.conn_handle, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
-        ble_gap_update_params(event->connect.conn_handle,
-                              &(struct ble_gap_upd_params){.itvl_min = 12, .itvl_max = 24, .supervision_timeout = 400});
         break;
     case BLE_GAP_EVENT_DISCONNECT:
-        ESP_LOGI(TAG, "disconnected, reason 0x%x", event->disconnect.reason);
-        if (atomic_load(&s.secure)) {  // strangers are not worth a line
-            report_disconnect(event->disconnect.reason);
-        }
-        atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
-        atomic_store(&s.secure, false);
-        queue_event(ITEM_CLOSED, 0);
-        advertise(true);
+        on_disconnect(event->disconnect.reason);
         break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
         if (event->adv_complete.reason == BLE_HS_ETIMEOUT) {
@@ -498,27 +526,8 @@ static esp_err_t create_netif(void)
     return ESP_OK;
 }
 
-esp_err_t pocketnic_start(const pocketnic_config_t *config)
+static esp_err_t start_ble(void)
 {
-    static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state};
-    ESP_RETURN_ON_FALSE(!s.worker, ESP_ERR_INVALID_STATE, TAG, "already started");
-    ESP_RETURN_ON_FALSE(config && config->device_name && strlen(config->device_name) <= 8, ESP_ERR_INVALID_ARG, TAG,
-                        "device name is missing or longer than 8 bytes");
-    if (!SECURE) {
-        ESP_LOGE(TAG, "BUILT WITHOUT PAIRING OR ENCRYPTION: development only");
-    }
-    s.cfg = *config;
-    atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
-    s.rx = xMessageBufferCreate(RX_QUEUE);
-    s.tx = xMessageBufferCreate(TX_QUEUE);
-    ESP_RETURN_ON_FALSE(s.rx && s.tx, ESP_ERR_NO_MEM, TAG, "no memory for queues");
-    pnic_link_init(&s.link, PNIC_BOARD, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
-    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
-                        "cannot create the task");
-    ESP_RETURN_ON_FALSE(report_init(s.worker), ESP_ERR_NO_MEM, TAG, "no memory for reports");
-    report_restart();
-    ESP_RETURN_ON_ERROR(create_netif(), TAG, "interface");
-
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "BLE");
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
@@ -545,6 +554,29 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     ESP_RETURN_ON_FALSE(rc == 0, ESP_FAIL, TAG, "BLE service setup failed, rc=%d", rc);
     nimble_port_freertos_init(host_task);
     return ESP_OK;
+}
+
+esp_err_t pocketnic_start(const pocketnic_config_t *config)
+{
+    static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state};
+    ESP_RETURN_ON_FALSE(!s.worker, ESP_ERR_INVALID_STATE, TAG, "already started");
+    ESP_RETURN_ON_FALSE(config && config->device_name && strlen(config->device_name) <= 8, ESP_ERR_INVALID_ARG, TAG,
+                        "device name is missing or longer than 8 bytes");
+    if (!SECURE) {
+        ESP_LOGE(TAG, "BUILT WITHOUT PAIRING OR ENCRYPTION: development only");
+    }
+    s.cfg = *config;
+    atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+    s.rx = xMessageBufferCreate(RX_QUEUE);
+    s.tx = xMessageBufferCreate(TX_QUEUE);
+    ESP_RETURN_ON_FALSE(s.rx && s.tx, ESP_ERR_NO_MEM, TAG, "no memory for queues");
+    pnic_link_init(&s.link, PNIC_BOARD, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
+    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
+                        "cannot create the task");
+    ESP_RETURN_ON_FALSE(report_init(s.worker), ESP_ERR_NO_MEM, TAG, "no memory for reports");
+    report_restart();
+    ESP_RETURN_ON_ERROR(create_netif(), TAG, "interface");
+    return start_ble();
 }
 
 static void forget_on_host(struct ble_npl_event *ev)
