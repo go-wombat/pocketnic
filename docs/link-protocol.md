@@ -35,6 +35,7 @@ Byte 0 is `version (2 bits) | type (4 bits) | first (1) | last (1)`. Version is 
 | 3 CREDIT | both | limit u16 | 3 |
 | 4 UPSTREAM | phone | online u8 | 2 |
 | 5 CLOSE | both | reason u8: 1 version, 2 protocol error, 3 stopped | 2 |
+| 6 REPORT | board | flags u8 (bit 0: problem), age in ms u32, UTF-8 text | 7 or more |
 
 ## Session
 
@@ -50,3 +51,9 @@ Either side may end the session with CLOSE. The phone starts every new one, also
 - A missing or repeated fragment discards the packet being assembled. A finished packet must be IPv4 with a length field equal to its real length.
 - **Credit:** the window is how many fragments the receiver can queue (at most 64). CREDIT gives the total number of fragments allowed since the session began, modulo 65536. A lost CREDIT is therefore repaired by the next one. Exceeding the limit ends the session.
 - Lost packets are not resent. TCP does that.
+
+## Reports
+
+REPORT is one line for people who debug the device, such as a failed request. The age says how long ago it happened, because the board keeps reports while the phone is away. It is optional: the phone may ignore it, and it never changes the session. It uses no credit and may arrive between the fragments of a packet. Text that does not fit into one PDU is cut, possibly inside a character.
+
+Reports can name servers. The phone should show them only to someone who asks for them and should not store them.

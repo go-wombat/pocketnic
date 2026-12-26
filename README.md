@@ -96,6 +96,32 @@ It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE
 | `mqtt mqtts://broker.emqx.io:8883 10 64 0` | does the same over MQTT |
 | `forget` | forgets the paired phone |
 
+## See errors without a cable
+
+The app has a Builder mode with a live log. PocketNIC reports Bluetooth trouble, damaged or lost packets, and crashes by itself. Add one line to see failed requests, HTTP errors and retries:
+
+```c
+#include "pocketnic_http.h"  // needs esp_http_client in your REQUIRES
+
+for (int i = 1; i <= 3; i++) {
+    esp_err_t err = esp_http_client_perform(client);
+    bool ok = err == ESP_OK && esp_http_client_get_status_code(client) < 400;
+    pocketnic_report_http(client, err, i, 3);
+    if (ok) break;
+}
+```
+
+The log then shows lines such as `api.example.com: HTTP error 503, attempt 2 of 3`. Use `pocketnic_report()` for anything else:
+
+```c
+pocketnic_report(true, "Downloaded file is damaged: wrong checksum");
+```
+
+- Reports wait while the phone is away. The newest 12 are kept.
+- Only the paired phone gets them, over the encrypted connection.
+- Request reports contain the server name, never the path, because a path can hold secrets. In your own reports, leave out passwords, tokens and personal data.
+- ESP-IDF does not always tell why a certificate was rejected. The report then lists the possible reasons.
+
 ## Change the phone
 
 The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while the example is running, or use the `forget` command.

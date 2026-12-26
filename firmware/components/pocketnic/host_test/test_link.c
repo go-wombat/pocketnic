@@ -95,7 +95,18 @@ static void on_state(void *ctx, bool up, const pnic_config_t *cfg, int reason)
     e->reason = reason;
 }
 
-static const pnic_ops_t OPS = {on_send, on_packet, on_state};
+static struct { int count; bool problem; uint32_t age; char text[PNIC_REPORT_MAX]; size_t len; } report;
+static void on_report(void *ctx, bool problem, uint32_t age, const char *text, size_t len)
+{
+    assert(((end_t *)ctx)->link.role == PNIC_GATEWAY && len > 0 && len <= 600);
+    report.count++;
+    report.problem = problem;
+    report.age = age;
+    report.len = len < sizeof(report.text) ? len : sizeof(report.text);
+    memcpy(report.text, text, report.len);
+}
+
+static const pnic_ops_t OPS = {on_send, on_packet, on_state, on_report};
 static end_t board, gw;
 
 static void offer(void)
@@ -308,6 +319,43 @@ static void test_upstream_and_version(void)
     assert(!gw.link.up && gw.reason == PNIC_CLOSE_VERSION);
 }
 
+static void test_report(void)
+{
+    static const uint8_t PDU[] = {0x58, 1, 0x04, 0x03, 0x02, 0x01, 'h', 'i'};
+    memset(&report, 0, sizeof(report));
+    setup(100);
+    assert(!pnic_link_report(&board.link, true, 0, "early", 5));  // no session yet
+    settle();
+    assert(pnic_link_report(&board.link, true, 0x01020304, "hi", 2));
+    assert(board.count == 1 && board.q[board.head].len == sizeof(PDU) && !memcmp(board.q[board.head].b, PDU, sizeof(PDU)));
+    settle();
+    assert(report.count == 1 && report.problem && report.age == 0x01020304 && report.len == 2 && !memcmp(report.text, "hi", 2));
+
+    // Between the fragments of a packet, and cut to the PDU size.
+    char text[400];
+    memset(text, 'x', sizeof(text));
+    assert(push(&board, 1280, 1));
+    pnic_link_poll(&board.link);
+    assert(!pnic_link_tx_idle(&board.link) && pnic_link_report(&board.link, false, 5, text, sizeof(text)));
+    settle();
+    assert(gw.got == 1 && report.count == 2 && !report.problem && report.len == 94);
+    setup(500);
+    settle();
+    assert(pnic_link_report(&board.link, false, 5, text, sizeof(text)));
+    settle();
+    assert(report.count == 3 && report.len == PNIC_REPORT_MAX);
+
+    // A busy radio refuses it, only the board sends it, and a receiver may ignore it.
+    board.budget = 0;
+    assert(!pnic_link_report(&board.link, true, 0, "x", 1));
+    board.budget = -1;
+    assert(!pnic_link_report(&gw.link, true, 0, "x", 1) && !pnic_link_report(&board.link, true, 0, "", 0));
+    gw.link.ops.report = NULL;
+    assert(pnic_link_report(&board.link, true, 0, "x", 1));
+    settle();
+    assert(report.count == 3 && gw.link.up && !gw.link.stats.rx_bad_pdus);
+}
+
 // Faults that BLE should prevent but a buggy peer or a dropped write could cause.
 static void test_random(unsigned s, bool faults)
 {
@@ -324,7 +372,8 @@ static void test_random(unsigned s, bool faults)
             break;
         }
         case 2: e->budget = rnd(3) ? -1 : (int)rnd(4); break;
-        case 3: case 4: case 5: pnic_link_poll(&e->link); deliver(e); break;
+        case 3: case 4: case 5: pnic_link_poll(&e->link); deliver(e);
+                if (!rnd(8)) { pnic_link_report(&board.link, true, 0, "report", 6); } break;
         case 6: if (e->count && !rnd(4)) { e->head = (e->head + 1) % QUEUE; e->count--; } break;  // loss
         case 7: if (e->count && !rnd(4)) { pdu_t *p = &e->q[e->head]; p->len = rnd((uint32_t)p->len + 1); } break;
         case 8: if (e->count && !rnd(4)) { pdu_t p = e->q[e->head]; int c = e->count; deliver(e);
@@ -405,6 +454,7 @@ int main(void)
     test_restart_mid_packet();
     test_splice_duplicate_oversize();
     test_upstream_and_version();
+    test_report();
     for (unsigned s = 1; s <= 3000; s++) {
         test_random(s, false);
         test_random(s, true);

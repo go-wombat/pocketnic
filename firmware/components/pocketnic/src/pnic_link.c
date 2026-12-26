@@ -4,9 +4,9 @@
 #include <string.h>
 
 // Header byte: version (2 bits) | type (4 bits) | first | last
-enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5 };
+enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5, T_REPORT = 6 };
 enum { F_FIRST = 0x02, F_LAST = 0x01 };
-enum { LEN_DATA = 2, LEN_HELLO = 23, LEN_HELLO_ACK = 8, LEN_CREDIT = 3, LEN_UPSTREAM = 2, LEN_CLOSE = 2 };
+enum { LEN_DATA = 2, LEN_HELLO = 23, LEN_HELLO_ACK = 8, LEN_CREDIT = 3, LEN_UPSTREAM = 2, LEN_CLOSE = 2, LEN_REPORT = 6 };
 enum { P_HELLO = 1, P_HELLO_ACK = 2, P_CREDIT = 4, P_UPSTREAM = 8, P_CLOSE = 16 };
 
 #define HEADER(type) ((uint8_t)(PNIC_VERSION << 6 | (type) << 2))
@@ -243,6 +243,10 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len)
             l->cfg.upstream = pdu[1] & 1;
             l->ops.state(l->ctx, true, &l->cfg, 0);
         }
+    } else if (type == T_REPORT && len > LEN_REPORT && l->role == PNIC_GATEWAY) {
+        if (l->up && l->ops.report) {
+            l->ops.report(l->ctx, pdu[1] & 1, get32(pdu + 2), (const char *)pdu + LEN_REPORT, len - LEN_REPORT);
+        }
     } else if (type == T_CLOSE && len == LEN_CLOSE) {
         set_down(l, pdu[1] ? pdu[1] : PNIC_CLOSE_PROTOCOL);
     } else {
@@ -270,6 +274,21 @@ static bool send_pdu(pnic_link_t *l, const uint8_t *pdu, size_t len)
     }
     l->stats.tx_blocked_radio++;
     return false;
+}
+
+bool pnic_link_report(pnic_link_t *l, bool problem, uint32_t age_ms, const char *text, size_t len)
+{
+    if (l->role != PNIC_BOARD || !l->up || l->pending || l->pdu_max < PNIC_ATT_MIN || !len) {
+        return false;
+    }
+    uint8_t b[LEN_REPORT + PNIC_REPORT_MAX];
+    size_t max = (l->pdu_max < sizeof(b) ? l->pdu_max : sizeof(b)) - LEN_REPORT;
+    size_t n = len < max ? len : max;
+    b[0] = HEADER(T_REPORT);
+    b[1] = problem;
+    put32(b + 2, age_ms);
+    memcpy(b + LEN_REPORT, text, n);
+    return send_pdu(l, b, LEN_REPORT + n);
 }
 
 static bool send_control(pnic_link_t *l)

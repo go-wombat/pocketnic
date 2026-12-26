@@ -3,6 +3,8 @@
 //
 // Console: "sntp <host>", "get <url>", "status", "forget",
 //          "ws <url> <count> <bytes> <hold_s>", "mqtt <url> <count> <bytes> <hold_s>".
+//          "retry <times> <url>", "check <fnv1a> <url>", "report <text>".
+// Failures also go to the phone app, see pocketnic_report().
 // Holding BOOT for 5 s does the same as "forget".
 
 #include <inttypes.h>
@@ -49,7 +51,7 @@ static esp_err_t on_http(esp_http_client_event_t *e)
     return ESP_OK;
 }
 
-static void get(const char *url)
+static bool get(const char *url, unsigned attempt, unsigned attempts)
 {
     hash = 2166136261u;
     body = 0;
@@ -59,15 +61,32 @@ static void get(const char *url)
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     esp_err_t err = c ? esp_http_client_perform(c) : ESP_ERR_NO_MEM;
     int64_t end = esp_timer_get_time();
-    int tls = 0, flags = 0;
-    if (c) {
-        esp_http_client_get_and_clear_last_tls_error(c, &tls, &flags);
-    }
+    // The same as pocketnic_report_http(), but the test also prints the codes.
+    int tls = 0, flags = 0, http = c ? esp_http_client_get_status_code(c) : 0;
+    esp_err_t cause = c ? esp_http_client_get_and_clear_last_tls_error(c, &tls, &flags) : ESP_OK;
+    pocketnic_report_request(&(pocketnic_request_t){
+        .url = url, .err = err == ESP_ERR_HTTP_CONNECT && cause != ESP_OK && cause != ESP_FAIL ? cause : err,
+        .status = http, .tls_error = tls, .cert_flags = flags, .attempt = attempt, .attempts = attempts});
     // GET,result,http_status,bytes,fnv1a,first_byte_ms,total_ms,tls_error,cert_flags
     printf("GET,%s,%d,%u,%08" PRIx32 ",%lld,%lld,-0x%x,0x%x\n", esp_err_to_name(err),
-           c ? esp_http_client_get_status_code(c) : 0, (unsigned)body, hash,
+           http, (unsigned)body, hash,
            body ? (first_byte_us - start) / 1000 : -1, (end - start) / 1000, tls, flags);
     esp_http_client_cleanup(c);
+    return err == ESP_OK && http < 400;
+}
+
+static void retry(const char *url, unsigned times)
+{
+    for (unsigned i = 1; i <= times && !get(url, i, times); i++) {
+        vTaskDelay(pdMS_TO_TICKS(i < times ? 500 * i : 0));  // wait longer each time
+    }
+}
+
+static void check(const char *url, uint32_t expected)
+{
+    if (get(url, 1, 1) && hash != expected) {
+        pocketnic_report(true, "Downloaded data is damaged: checksum %08" PRIx32 ", expected %08" PRIx32, hash, expected);
+    }
 }
 
 static void sntp(const char *host)
@@ -158,7 +177,13 @@ void app_main(void)
             clearerr(stdin);
             vTaskDelay(pdMS_TO_TICKS(50));
         } else if (sscanf(line, "get %279s", arg) == 1) {
-            get(arg);
+            get(arg, 1, 1);
+        } else if (sscanf(line, "retry %u %279s", &count, arg) == 2) {
+            retry(arg, count);
+        } else if (sscanf(line, "check %x %279s", &count, arg) == 2) {
+            check(arg, count);
+        } else if (sscanf(line, "report %279[^\r\n]", arg) == 1) {
+            pocketnic_report(true, "%s", arg);
         } else if (sscanf(line, "sntp %279s", arg) == 1) {
             sntp(arg);
         } else if (sscanf(line, "ws %279s %u %u %u", arg, &count, &size, &hold) == 4) {

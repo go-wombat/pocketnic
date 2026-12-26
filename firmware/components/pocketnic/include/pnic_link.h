@@ -17,6 +17,7 @@ extern "C" {
 #define PNIC_MTU_MIN 576
 #define PNIC_MTU_MAX 1500
 #define PNIC_WINDOW_MAX 64  // data fragments; must stay below half the sequence space
+#define PNIC_REPORT_MAX 200 // bytes of text in one report
 #define PNIC_ATT_MIN 24     // smallest usable PDU size; the longest control PDU is 23
 
 typedef enum { PNIC_BOARD, PNIC_GATEWAY } pnic_role_t;
@@ -44,6 +45,9 @@ typedef struct {
     void (*packet)(void *ctx, const uint8_t *ip, size_t len);
     // Session became usable, changed or ended. `reason` is 0 or a pnic_close_t.
     void (*state)(void *ctx, bool up, const pnic_config_t *cfg, int reason);
+    // Gateway only, may be NULL: the board tells about an event `age_ms` ago. The
+    // text is not terminated and may end in the middle of a UTF-8 character.
+    void (*report)(void *ctx, bool problem, uint32_t age_ms, const char *text, size_t len);
 } pnic_ops_t;
 
 typedef struct {
@@ -95,6 +99,10 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len);
 // packet is invalid.
 bool pnic_link_transmit(pnic_link_t *l, const uint8_t *ip, size_t len);
 bool pnic_link_tx_idle(const pnic_link_t *l);
+
+// Board only: sends one line about an event for people who debug the device. It
+// takes one PDU and is cut to fit. Returns false if it cannot be sent now.
+bool pnic_link_report(pnic_link_t *l, bool problem, uint32_t age_ms, const char *text, size_t len);
 
 // Sends whatever credit and the radio allow. Call after any other call, and
 // whenever the radio can accept more.

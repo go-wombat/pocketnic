@@ -5,6 +5,8 @@
 // and nvs_flash_init(). Ordinary sockets then use it whenever it is the default
 // route; no client needs to change.
 #pragma once
+#include <stdbool.h>
+
 #include "esp_err.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -45,6 +47,27 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config);
 esp_err_t pocketnic_forget_phone(void);
 esp_netif_t *pocketnic_netif(void);
 void pocketnic_get_status(pocketnic_status_t *status);
+
+// ---- Reports ----
+// Short lines that the phone app shows in its Builder mode. PocketNIC itself
+// reports Bluetooth trouble, damaged or lost packets and crashes; add your own
+// below. They wait while the phone is away, the newest 12 are kept, and only the
+// paired phone gets them. Callable from any task, not from an interrupt.
+// Never put passwords, tokens or personal data in a report.
+void pocketnic_report(bool problem, const char *format, ...) __attribute__((format(printf, 2, 3)));
+
+// How one try of a network request ended. For esp_http_client, pocketnic_http.h
+// fills this in for you.
+typedef struct {
+    const char *url;         // only the host name is reported
+    esp_err_t err;           // result of the request
+    int status;              // HTTP status, 0 if there is none
+    int tls_error;           // from esp_tls or esp_http_client, 0 if none
+    int cert_flags;          // the same: why the certificate was rejected
+    unsigned attempt, attempts;  // this try, counted from 1, and the most you will make
+} pocketnic_request_t;
+// Reports a failure in plain words, and a success only if it took several tries.
+void pocketnic_report_request(const pocketnic_request_t *request);
 
 #ifdef __cplusplus
 }

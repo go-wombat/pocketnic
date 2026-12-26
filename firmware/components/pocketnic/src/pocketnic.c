@@ -9,6 +9,7 @@
 // data only over a link encrypted with that phone's stored key.
 #include "pocketnic.h"
 
+#include <inttypes.h>
 #include <stdatomic.h>
 #include <string.h>
 
@@ -25,6 +26,7 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
+#include "report.h"
 #include "services/gatt/ble_svc_gatt.h"
 
 #if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
@@ -57,6 +59,7 @@ enum {
     RADIO_RETRY_MS = 5,
     SESSION_WAIT_MS = 10000,  // then a central without a session is disconnected
     PAIRING_WAIT_MS = 45000,  // the same while unpaired: the user has to answer a prompt
+    LOSS_REPORT_MS = 5000,    // at most one report about lost packets in this time
     SPARE_MBUFS = 6,    // left for the BLE host's own responses
 };
 
@@ -201,19 +204,49 @@ static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
     }
 }
 
+// Tells the app about packets that did not make it. TCP repairs this by itself, but
+// it costs time. Returns true if there is something to report later.
+static bool report_losses(void)
+{
+    static uint32_t damaged, crowded, no_memory;
+    static TickType_t last;
+    const pnic_stats_t *k = &s.link.stats;
+    uint32_t d = k->rx_gaps + k->rx_bad_packets, c = atomic_load(&s.rx_full), m = atomic_load(&s.rx_nomem);
+    if (d == damaged && c == crowded && m == no_memory) {
+        return false;
+    }
+    if (last && xTaskGetTickCount() - last < pdMS_TO_TICKS(LOSS_REPORT_MS)) {
+        return true;
+    }
+    last = xTaskGetTickCount();
+    if (m != no_memory) {
+        pocketnic_report(true, "Not enough memory: %" PRIu32 " packets from the phone dropped", m - no_memory);
+    }
+    if (d != damaged || c != crowded) {
+        pocketnic_report(true, "Damaged or incomplete data from the phone %" PRIu32 " times%s", d - damaged,
+                         c != crowded ? ", the device was too busy" : "");
+    }
+    damaged = d;
+    crowded = c;
+    no_memory = m;
+    return false;
+}
+
 static void worker(void *arg)
 {
     static uint8_t item[1 + PDU_MAX];
+    bool losses = false;
     while (true) {
         uint16_t conn = atomic_load(&s.conn);
         bool waiting = conn != BLE_HS_CONN_HANDLE_NONE && !s.link.up;
         ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1
-                                 : waiting    ? pdMS_TO_TICKS(1000)
+                                 : waiting || losses ? pdMS_TO_TICKS(1000)
                                               : portMAX_DELAY);
         // Another app or phone must not be able to occupy the board by just connecting.
         TickType_t limit = pdMS_TO_TICKS(SECURE && !atomic_load(&s.paired) ? PAIRING_WAIT_MS : SESSION_WAIT_MS);
         if (waiting && !s.link.up && xTaskGetTickCount() - atomic_load(&s.idle_since) > limit) {
             ESP_LOGW(TAG, "no session, disconnecting");
+            pocketnic_report(true, "A phone connected but did not start PocketNIC, disconnected it");
             atomic_store(&s.idle_since, xTaskGetTickCount());
             ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
         }
@@ -238,7 +271,12 @@ static void worker(void *arg)
                 }
             }
             pnic_link_poll(&s.link);
+            // Between packets, so that a report never delays one that is already going out.
+            if (pnic_link_tx_idle(&s.link)) {
+                more |= report_send(&s.link);
+            }
         } while (more && !s.radio_busy);
+        losses = report_losses();
         // A packet may still be waiting while credit or the radio blocks us; the
         // next CREDIT or the retry timer brings us back here.
     }
@@ -342,6 +380,7 @@ static void on_encryption(uint16_t conn, int status)
     atomic_store(&s.idle_since, xTaskGetTickCount());
     atomic_store(&s.secure, ok);
     if (!ok) {
+        pocketnic_report(true, "%s, code 0x%x", atomic_load(&s.paired) ? "Encryption with a phone failed" : "Pairing failed", status);
         ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
     }
 }
@@ -376,6 +415,9 @@ static int on_gap(struct ble_gap_event *event, void *arg)
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected, reason 0x%x", event->disconnect.reason);
+        if (atomic_load(&s.secure)) {  // strangers are not worth a line
+            report_disconnect(event->disconnect.reason);
+        }
         atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
         atomic_store(&s.secure, false);
         queue_event(ITEM_CLOSED, 0);
@@ -473,6 +515,8 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     pnic_link_init(&s.link, PNIC_BOARD, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
     ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
                         "cannot create the task");
+    ESP_RETURN_ON_FALSE(report_init(s.worker), ESP_ERR_NO_MEM, TAG, "no memory for reports");
+    report_restart();
     ESP_RETURN_ON_ERROR(create_netif(), TAG, "interface");
 
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "BLE");

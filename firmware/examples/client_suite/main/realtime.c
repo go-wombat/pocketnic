@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "mqtt_client.h"
+#include "pocketnic.h"
 
 enum { OPEN = 1, ECHO = 2, LOST = 4, MAX = 4096, WAIT_MS = 20000 };
 
@@ -79,6 +80,11 @@ static void run(const char *name, void *client, send_t send, unsigned count, uns
                 worst = d > worst ? d : worst;
             }
         }
+    }
+    if (!open) {
+        pocketnic_report(true, "%s: could not connect", name);
+    } else if (ok < tried || t.drops) {
+        pocketnic_report(true, "%s: %u of %u messages came back unchanged, connection lost %u times", name, ok, tried, t.drops);
     }
     // NAME,result,ok/tried,bytes,open_ms,average_ms,worst_ms,disconnects
     printf("%s,%s,%u/%u,%u,%lld,%lld,%lld,%u\n", name, open && ok == tried && !t.drops ? "ESP_OK" : "FAILED", ok, tried,
