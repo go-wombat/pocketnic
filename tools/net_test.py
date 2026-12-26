@@ -1,11 +1,12 @@
 """Runs console commands on an client_suite board and checks each result.
 
-Usage: python tools/net_test.py PORT [--limit 60] [--log FILE] [--gateway CMD]
+Usage: python tools/net_test.py PORT [--limit 60] [--log FILE] [--gateway CMD] [--screen PORT]
        -c "get https://host/ => ok" ...
 After "=>": "ok" (completed), "tls" (certificate rejected), "fail" (any error),
 or "same" (completed, and the body matches a download made by this computer).
 "sleep N" stays silent for N seconds. The command "wait" pauses until the interface comes up again.
 Opening the port restarts the board.
+"--screen" also shows the run on a board with tools/test_screen.
 """
 import argparse
 import shlex
@@ -22,6 +23,7 @@ a.add_argument("port")
 a.add_argument("--limit", type=float, default=60)
 a.add_argument("--log")
 a.add_argument("--gateway", help="command to run as the gateway for this test")
+a.add_argument("--screen", help="port of a board that runs tools/test_screen")
 a.add_argument("-c", action="append", required=True, dest="commands")
 o = a.parse_args()
 
@@ -48,6 +50,20 @@ s = serial.Serial()
 s.port, s.baudrate, s.timeout = o.port, 115200, 0.1
 s.dtr = s.rts = False
 s.open()
+screen = None
+if o.screen:
+    screen = serial.Serial(baudrate=115200, timeout=3, write_timeout=1)
+    screen.port, screen.dtr, screen.rts = o.screen, False, False
+    screen.open()
+    screen.read_until(b"SCREEN READY")
+
+
+def show(text):
+    if screen:
+        screen.write(text.encode() + b"\n")
+
+
+checks = sum("=>" in c for c in o.commands)
 gw = None
 if o.gateway:
     gw = subprocess.Popen(shlex.split(o.gateway), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -71,7 +87,7 @@ def run():
         time.sleep(0.05)
     if wait("UP") is None:
         return ["interface never came up"] * len(o.commands)
-    bad = []
+    bad, number = [], 0
     for c in o.commands:
         cmd, _, want = (x.strip() for x in c.partition("=>"))
         say(f"> {cmd}")
@@ -87,6 +103,10 @@ def run():
                 bad.append("interface did not come back")
                 break
             continue
+        if want:
+            number += 1
+            host = cmd.split("//")[-1].split("/")[0]
+            show(f"test {number} {checks} {cmd.split()[0]} {host}" + ("" if want in ("ok", "same") else " (must fail)"))
         s.write(cmd.encode() + b"\n")
         r = wait("GET,", "SNTP,", "WS,", "MQTT,") if want else wait("LINK,")
         if r is None:
@@ -107,12 +127,14 @@ def run():
             good = len(data) == int(f[3]) and fnv(data) == f[4]
             say(f"same body: {good}; {len(data) / 1024 / (int(f[6]) / 1000):.1f} KiB/s including setup")
         say("PASS" if good else "FAIL")
+        show("pass" if good else "fail")
         if not good:
             bad.append(cmd)
     return bad
 
 
 bad = run()
+show(f"done {checks - len(bad)} {checks}")
 if gw:
     gw.terminate()
     gw.wait()
