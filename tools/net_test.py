@@ -88,7 +88,7 @@ def run():
     if wait("UP") is None:
         return ["interface never came up"] * len(o.commands)
     bad, number = [], 0
-    for c in o.commands:
+    for i, c in enumerate(o.commands):
         cmd, _, want = (x.strip() for x in c.partition("=>"))
         say(f"> {cmd}")
         if cmd.startswith("sleep "):
@@ -101,6 +101,7 @@ def run():
         if cmd == "wait":
             if wait("UP") is None:
                 bad.append("interface did not come back")
+                bad += ["the rest did not run"] * (len(o.commands) - i - 1)
                 break
             continue
         if want:
@@ -111,6 +112,7 @@ def run():
         r = wait("GET,", "SNTP,", "WS,", "MQTT,") if want else wait("LINK,")
         if r is None:
             bad.append(f"{cmd}: no result")
+            bad += ["the rest did not run"] * (len(o.commands) - i - 1)
             break
         if not want:
             continue
