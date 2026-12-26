@@ -8,7 +8,7 @@ PocketNIC adds a normal network interface to ESP-IDF. Your existing code (`esp_h
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ```
 
-> **Early development. Do not use it in a product yet.** The phone side is a separate iPhone app that is not available yet. Without it you can build this code, but the board will not get online, unless you write your own phone side from the [protocol description](docs/link-protocol.md).
+> **Early development. Do not use it in a product yet.** The phone side is a separate iPhone app, coming soon. Until then you can build this code, but the board will not get online unless you write your own phone side from the [protocol description](docs/link-protocol.md).
 
 ## What works
 
