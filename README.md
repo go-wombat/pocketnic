@@ -98,7 +98,7 @@ It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE
 
 ## Change the phone
 
-The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while the example is running (new, not yet tried on a board), or use the `forget` command.
+The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while the example is running, or use the `forget` command.
 
 In your own firmware, call `pocketnic_forget_phone()`. Offer it only to someone holding the device, for example through a button.
 
