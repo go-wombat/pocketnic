@@ -76,6 +76,41 @@ You need ESP-IDF 6.0 and an ESP32-S3. PSRAM is not needed.
 
 Set the clock with SNTP before your first TLS connection if you check certificate dates. The [example](firmware/examples/client_suite/main/main.c) shows how.
 
+Already have a project on Wi-Fi? See [Switch your project from Wi-Fi](docs/switch-from-wifi.md).
+
+## Keep a connection open
+
+When the phone is locked and there is no traffic for about 10 seconds, iOS pauses the app. **An open connection can then be lost**, and a message that a server sends first may not arrive.
+
+- **Requests from the board** are not affected. They wake the app.
+- **To receive messages at any time**, set a short keep-alive. MQTT with 16 seconds or less worked in our tests; with 30 seconds the connection broke:
+
+  ```c
+  esp_mqtt_client_config_t cfg = { .session.keepalive = 15, /* ... */ };
+  ```
+
+  This costs battery on both sides.
+- **If a delay is fine**, connect, ask for news and disconnect. That needs the least energy.
+
+## Use Wi-Fi and the phone together
+
+Start Wi-Fi as usual. New connections use Wi-Fi while it is up and the phone otherwise. In `sdkconfig.defaults`, add:
+
+```ini
+CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y
+```
+
+ESP-IDF does not notice Wi-Fi that is connected but has no internet. To leave such a network, name a server that your device needs anyway:
+
+```c
+#include "pocketnic_route.h"
+
+pocketnic_route_config_t route = POCKETNIC_ROUTE_CONFIG("api.example.com", 443);
+ESP_ERROR_CHECK(pocketnic_route_start(&route));
+```
+
+The board then opens a connection to that server now and then. After 3 failures in a row, which takes about 25 seconds, it uses the phone, and it goes back when Wi-Fi works again. Connections that are already open do not move.
+
 ## Try the example
 
 ```bash
@@ -94,6 +129,10 @@ It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE
 | `get https://api.github.com/zen` | makes an HTTPS request |
 | `ws wss://echo.websocket.org/ 10 64 0` | sends 10 WebSocket messages of 64 bytes and checks the replies |
 | `mqtt mqtts://broker.emqx.io:8883 10 64 0` | does the same over MQTT |
+| `post https://postman-echo.com/post 1000` | sends 1000 bytes and checks that they arrived |
+| `listen mqtts://broker.emqx.io:8883 15` | waits for an MQTT message from someone else |
+| `away 20` | restarts with the radio off for 20 seconds |
+| `route api.github.com 443 30` | leaves Wi-Fi when it cannot reach this server |
 | `forget` | forgets the paired phone |
 
 ## See errors without a cable
@@ -147,7 +186,8 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 - IPv4 only on the board. Connections start from the board; nothing can connect to it from outside.
 - Servers on the phone's local network cannot be reached.
 - If the Bluetooth connection drops, open connections close. Your code has to connect again.
-- Not tested yet: Wi-Fi and Bluetooth together, other ESP32 chips, silence of several hours.
+- A locked phone loses open connections after about 10 quiet seconds, see [above](#keep-a-connection-open).
+- Tried on ESP32-S3 and ESP32-C6. Not tested yet: Ethernet, other chips, silence of several hours.
 
 ## In this repository
 
@@ -156,8 +196,11 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 | [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component |
 | [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
 | [`docs/link-protocol.md`](docs/link-protocol.md) | the protocol between board and phone |
+| [`docs/switch-from-wifi.md`](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries were tested |
 | `tools/test.sh` | protocol tests that run without a board |
 | `tools/net_test.py` | checks a real board over USB |
+| `tools/soak_test.py` | long runs: random requests, leaving and coming back |
+| `tools/test_ap` | turns a second board into Wi-Fi without internet |
 
 ## License
 

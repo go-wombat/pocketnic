@@ -163,3 +163,41 @@ void mqtt_test(const char *url, unsigned count, unsigned size, unsigned hold_s)
     esp_mqtt_client_destroy(c);
     finish();
 }
+
+// Someone else speaks first: subscribe, then only wait. Ends with the first message.
+static void on_listen(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    esp_mqtt_event_handle_t e = data;
+    if (id == MQTT_EVENT_CONNECTED) {
+        esp_mqtt_client_subscribe(e->client, topic, 1);
+    } else if (id == MQTT_EVENT_SUBSCRIBED) {
+        printf("LISTENING,%s\n", topic);
+        xEventGroupSetBits(t.ev, OPEN);
+    } else if (id == MQTT_EVENT_DATA) {
+        printf("MESSAGE,%.*s\n", e->data_len, e->data);
+        xEventGroupSetBits(t.ev, ECHO);
+    } else if (id == MQTT_EVENT_DISCONNECTED) {
+        xEventGroupSetBits(t.ev, LOST);
+    }
+}
+
+void mqtt_listen(const char *url, unsigned keepalive_s)
+{
+    snprintf(topic, sizeof(topic), "echo-test/%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    esp_mqtt_client_config_t cfg = {.broker.address.uri = url,
+                                    .broker.verification.crt_bundle_attach = esp_crt_bundle_attach,
+                                    .network.disable_auto_reconnect = true, .session.keepalive = keepalive_s,
+                                    .session.disable_keepalive = !keepalive_s};
+    int64_t start = esp_timer_get_time();
+    esp_mqtt_client_handle_t c = begin(8) ? esp_mqtt_client_init(&cfg) : NULL;
+    EventBits_t bits = 0;
+    if (c && esp_mqtt_client_register_event(c, ESP_EVENT_ANY_ID, on_listen, NULL) == ESP_OK &&
+        esp_mqtt_client_start(c) == ESP_OK) {
+        bits = xEventGroupWaitBits(t.ev, ECHO | LOST, false, false, portMAX_DELAY);
+    }
+    // LISTEN,result,seconds
+    printf("LISTEN,%s,%lld\n", bits & ECHO ? "ESP_OK" : bits & OPEN ? "LOST" : "FAILED",
+           (esp_timer_get_time() - start) / 1000000);
+    esp_mqtt_client_destroy(c);
+    finish();
+}

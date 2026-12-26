@@ -1,9 +1,14 @@
-// Ordinary ESP-IDF network code whose only path to the internet is PocketNIC.
-// Wi-Fi is never started, so nothing here can work by accident.
+// Ordinary ESP-IDF network code. The clients never ask which interface they use.
+// Wi-Fi stays off until the "wifi" command, so by default the phone is the only path.
 //
 // Console: "sntp <host>", "get <url>", "status", "forget",
 //          "ws <url> <count> <bytes> <hold_s>", "mqtt <url> <count> <bytes> <hold_s>".
-//          "retry <times> <url>", "check <fnv1a> <url>", "report <text>".
+//          "retry <times> <url>", "check <fnv1a> <url>", "report <text>",
+//          "post <url> <bytes>" (the server must echo the body),
+//          "listen <mqtt url> <keepalive_s>" (waits for a message sent by someone else),
+//          "bg <ws or mqtt command>" (runs it while the next commands go on),
+//          "away <s>" (restarts and keeps the radio off that long, like leaving the room),
+//          "wifi <name>\t<password>", "wifi off", "route <host> <port> <interval_s>".
 // Failures also go to the phone app, see pocketnic_report().
 // Holding BOOT for 5 s does the same as "forget".
 
@@ -15,18 +20,23 @@
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
+#include "esp_attr.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "pocketnic.h"
+#include "pocketnic_route.h"
 #include "realtime.h"
+#include "wifi.h"
 
 #define BUTTON GPIO_NUM_0  // BOOT, low while pressed
 #define BUTTON_POLL_MS 100
@@ -82,6 +92,57 @@ static void retry(const char *url, unsigned times)
     }
 }
 
+// Sends a unique body and looks for its ID in the answer.
+static char answer[256], id[24];
+static size_t matched;
+
+static esp_err_t on_post(esp_http_client_event_t *e)
+{
+    // The answer can be larger than memory, so compare while it streams in.
+    for (int i = 0; e->event_id == HTTP_EVENT_ON_DATA && i < e->data_len && id[matched]; i++) {
+        char c = ((char *)e->data)[i];
+        matched = c == id[matched] ? matched + 1 : c == id[0];
+    }
+    return ESP_OK;
+}
+
+static void post(const char *url, unsigned size)
+{
+    snprintf(id, sizeof(id), "#%08" PRIx32 "%08" PRIx32, esp_random(), esp_random());
+    matched = 0;
+    memset(answer, 'x', sizeof(answer));
+    esp_http_client_config_t cfg = {.url = url, .crt_bundle_attach = esp_crt_bundle_attach, .event_handler = on_post,
+                                    .timeout_ms = 30000, .method = HTTP_METHOD_POST};
+    int64_t start = esp_timer_get_time();
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    esp_http_client_set_header(c, "Content-Type", "text/plain");
+    size = size < strlen(id) ? strlen(id) : size;
+    esp_err_t err = esp_http_client_open(c, size);
+    // The ID goes last, so finding it proves that the whole body arrived.
+    for (size_t left = size - strlen(id); err == ESP_OK && left;) {
+        size_t n = left < sizeof(answer) ? left : sizeof(answer);
+        int sent = esp_http_client_write(c, answer, n);
+        err = sent > 0 ? ESP_OK : ESP_FAIL;
+        left -= sent > 0 ? sent : 0;
+    }
+    if (err == ESP_OK && esp_http_client_write(c, id, strlen(id)) != (int)strlen(id)) {
+        err = ESP_FAIL;
+    }
+    if (err == ESP_OK) {
+        err = esp_http_client_fetch_headers(c) < 0 ? ESP_FAIL : ESP_OK;
+    }
+    int http = esp_http_client_get_status_code(c), len = 0;
+    if (err == ESP_OK) {
+        esp_http_client_flush_response(c, &len);
+    }
+    if (err == ESP_OK && (http != 200 || id[matched])) {
+        err = ESP_ERR_INVALID_RESPONSE;
+    }
+    // POST,result,http_status,bytes_sent,total_ms
+    printf("POST,%s,%d,%u,%lld\n", esp_err_to_name(err), http, size, (esp_timer_get_time() - start) / 1000);
+    esp_http_client_cleanup(c);
+}
+
 static void check(const char *url, uint32_t expected)
 {
     if (get(url, 1, 1) && hash != expected) {
@@ -120,9 +181,54 @@ static void status(void)
            s.rx_no_memory);
 }
 
+static bool realtime(const char *line)
+{
+    static char url[280];
+    unsigned count, size, hold;
+    if (sscanf(line, "ws %279s %u %u %u", url, &count, &size, &hold) == 4) {
+        ws_test(url, count, size, hold);
+    } else if (sscanf(line, "mqtt %279s %u %u %u", url, &count, &size, &hold) == 4) {
+        mqtt_test(url, count, size, hold);
+    } else if (sscanf(line, "listen %279s %u", url, &hold) == 2) {
+        mqtt_listen(url, hold);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void background(void *arg)
+{
+    static char line[300];
+    strlcpy(line, arg, sizeof(line));
+    xTaskNotifyGive(xTaskGetHandle("main"));
+    realtime(line);
+    vTaskDelete(NULL);
+}
+
+static void wifi(char *arg)
+{
+    arg[strcspn(arg, "\r\n")] = 0;
+    char *password = strchr(arg, '\t');
+    if (strcmp(arg, "off") == 0) {
+        wifi_off();
+    } else if (password) {
+        *password++ = 0;
+        wifi_on(arg, password);
+        memset(password, 0, strlen(password));
+    }
+}
+
+// Survives a restart, but holds noise after power-on, hence the mark.
+#define AWAY_MARK 0x41574159
+static RTC_NOINIT_ATTR uint32_t away_mark, away_s;
+static int64_t radio_on_us;
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    printf("%s,%lld\n", id == POCKETNIC_EVENT_UP ? "UP" : "DOWN", esp_timer_get_time() / 1000);
+    int64_t now = esp_timer_get_time();
+    // UP or DOWN, ms since the start, ms since the radio was switched on
+    printf("%s,%lld,%lld\n", id == POCKETNIC_EVENT_UP ? "UP" : "DOWN", now / 1000, (now - radio_on_us) / 1000);
 }
 
 static void forget(void)
@@ -166,12 +272,17 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(esp_event_handler_register(POCKETNIC_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
+    if (away_mark == AWAY_MARK) {
+        away_mark = 0;
+        vTaskDelay(pdMS_TO_TICKS(away_s * 1000));
+    }
+    radio_on_us = esp_timer_get_time();
     pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
     start_button();
 
     static char line[300], arg[280];
-    unsigned count, size, hold;
+    unsigned count, size;
     while (true) {
         if (!fgets(line, sizeof(line), stdin)) {
             clearerr(stdin);
@@ -186,10 +297,23 @@ void app_main(void)
             pocketnic_report(true, "%s", arg);
         } else if (sscanf(line, "sntp %279s", arg) == 1) {
             sntp(arg);
-        } else if (sscanf(line, "ws %279s %u %u %u", arg, &count, &size, &hold) == 4) {
-            ws_test(arg, count, size, hold);
-        } else if (sscanf(line, "mqtt %279s %u %u %u", arg, &count, &size, &hold) == 4) {
-            mqtt_test(arg, count, size, hold);
+        } else if (sscanf(line, "post %279s %u", arg, &size) == 2) {
+            post(arg, size);
+        } else if (strncmp(line, "bg ", 3) == 0) {
+            if (xTaskCreate(background, "background", 6144, line + 3, 1, NULL) == pdPASS) {
+                ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            }
+        } else if (sscanf(line, "away %u", &count) == 1) {
+            away_s = count;
+            away_mark = AWAY_MARK;
+            esp_restart();
+        } else if (strncmp(line, "wifi ", 5) == 0) {
+            wifi(line + 5);
+        } else if (sscanf(line, "route %279s %u %u", arg, &count, &size) == 3) {
+            pocketnic_route_config_t route = POCKETNIC_ROUTE_CONFIG(arg, count);
+            route.interval_s = size;
+            printf("ROUTE,%s\n", esp_err_to_name(pocketnic_route_start(&route)));
+        } else if (realtime(line)) {
         } else if (strncmp(line, "forget", 6) == 0) {
             forget();
         } else if (strncmp(line, "status", 6) == 0) {
