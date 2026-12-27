@@ -94,6 +94,17 @@ When the phone is locked and there is no traffic for about 10 seconds, iOS pause
 
 ## Use Wi-Fi and the phone together
 
+```mermaid
+flowchart TD
+    A[Your code opens a connection] --> B{Wi-Fi connected?}
+    B -- yes --> C{Internet check passed?<br/>optional, see below}
+    C -- yes, or check not used --> W[Wi-Fi router] --> I((Internet))
+    B -- no --> D{Paired phone nearby<br/>and online?}
+    C -- no --> D
+    D -- yes --> P[Phone over Bluetooth] --> I
+    D -- no --> E[The connection fails,<br/>your code tries again later]
+```
+
 Start Wi-Fi as usual. New connections use Wi-Fi while it is up and the phone otherwise. In `sdkconfig.defaults`, add:
 
 ```ini
