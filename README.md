@@ -82,6 +82,12 @@ You need ESP-IDF 6.0 and an ESP32-S3, C5 or C6. PSRAM is not needed.
 
 Set the clock with SNTP before your first TLS connection if you check certificate dates. The [example](firmware/examples/client_suite/main/main.c) shows how.
 
+### Arduino
+
+You need the ESP32 core 3.3 and an ESP32-S3 or C5. Copy the folder [`firmware/components/pocketnic`](firmware/components/pocketnic) into your Arduino `libraries` folder as `PocketNIC`, then open **File > Examples > PocketNIC > Basic**. Choose a partition scheme with at least 2 MB for the program, such as **Huge APP**.
+
+With Wi-Fi in the same sketch, one thing differs: the core has a single DNS server for all connections. PocketNIC sets the phone's when it goes online and puts the earlier one back when the phone leaves. If Wi-Fi comes and goes meanwhile, set it yourself; `pocketnic_get_status()` tells you the phone's address in `dns`.
+
 Already have a project on Wi-Fi? See [Switch your project from Wi-Fi](docs/switch-from-wifi.md).
 
 ## Keep a connection open
@@ -199,6 +205,8 @@ pocketnic_stop();   // Bluetooth is yours now
 pocketnic_start(&cfg);
 ```
 
+This also works in turns with Arduino's `BLEDevice`. The phone's key has its own place in flash, so keys that your code stores or deletes do not affect it.
+
 The phone stays paired and reconnects by itself. Connections through the phone end when you stop, Wi-Fi keeps working. `stop` also saves energy when the device needs no internet for a while.
 
 ## Change the phone
@@ -230,12 +238,13 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 
 | Path | Contents |
 |---|---|
-| [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component |
+| [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component, also an Arduino library |
 | [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
 | [`docs/switch-from-wifi.md`](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries work |
 | `tools/test.sh` | tests that run without a board |
 | `tools/net_test.py` | checks a real board over USB |
 | `tools/soak_test.py` | long runs: random requests, leaving and coming back |
+| `tools/arduino_test` | test program for Arduino builds |
 | `tools/test_ap` | turns a second board into Wi-Fi without internet |
 
 ## License

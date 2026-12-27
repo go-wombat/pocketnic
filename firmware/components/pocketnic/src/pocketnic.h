@@ -36,6 +36,7 @@ typedef struct {
     uint32_t rx_queue_full;       // fragments lost on the board; should stay 0
     uint32_t rx_no_memory;        // packets dropped because lwIP had no buffer
     uint16_t att_payload, conn_interval_us_div_1250;
+    esp_ip4_addr_t dns;  // the phone's DNS server, 0 while down
     bool connected, up;
     bool paired;     // a phone owns this board; no other phone can pair
     bool encrypted;  // the current connection uses that phone's key
@@ -45,11 +46,14 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config);
 // Switches Bluetooth off completely, so that your program can use it for something
 // else. Open connections through the phone end; Wi-Fi is not affected. The phone stays
 // paired and comes back by itself after the next pocketnic_start().
+// The phone's key is kept apart from other Bluetooth keys, and what your code had set
+// in ble_hs_cfg is put back. Call this before deep sleep too: the phone then finds the
+// board again much sooner than after a silent disappearance.
 // The interface and about 25 KB of memory stay, everything else is freed. Shut your own
 // Bluetooth code down before you start again. Takes up to a few seconds; do not call it
 // from a Bluetooth callback.
 esp_err_t pocketnic_stop(void);
-// Deletes the owner's keys and allows the next phone to pair. Offer this only to
+// Deletes the owner's key, no other Bluetooth keys, and allows the next phone to pair. Offer this only to
 // someone holding the device, for example through a long button press.
 esp_err_t pocketnic_forget_phone(void);
 esp_netif_t *pocketnic_netif(void);

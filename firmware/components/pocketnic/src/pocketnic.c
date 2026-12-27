@@ -15,6 +15,7 @@
 #include <sys/param.h>
 
 #include "esp_check.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "esp_netif_net_stack.h"
 #include "esp_timer.h"
@@ -31,8 +32,9 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
-#include "pace.h"
-#include "report.h"
+#include "pnic_owner.h"
+#include "pnic_pace.h"
+#include "pnic_report.h"
 
 #if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
 #define SECURE 0
@@ -43,12 +45,15 @@
 #endif
 #endif
 
-#if SECURE && CONFIG_BT_NIMBLE_SM_LEGACY
-#error "PocketNIC needs CONFIG_BT_NIMBLE_SM_LEGACY=n: legacy pairing can be broken by anyone listening"
+#if ARDUINO && __has_include("esp32-hal-alloc-ble-mem.h")
+#include "esp32-hal-alloc-ble-mem.h"  // without it Arduino gives Bluetooth's memory away at the start
 #endif
 
-// Provided by NimBLE's store module without a public header.
+#define IDF6 (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0))
+
+// NimBLE functions without a public header.
 void ble_store_config_init(void);
+int ble_hs_misc_restore_irks(void);
 
 ESP_EVENT_DEFINE_BASE(POCKETNIC_EVENT);
 
@@ -88,6 +93,9 @@ static struct {
     SemaphoreHandle_t parked;  // the worker no longer uses BLE
     struct ble_npl_event forget;
     bool can_forget;  // the event above exists
+    struct ble_hs_cfg others_cfg;  // what other Bluetooth code had set, put back by a stop
+    uint16_t others_mtu;
+    esp_netif_dns_info_t others_dns;
     pnic_link_t link;
     pace_t pace;  // worker task only
     uint8_t reassembly[IP_MTU], sending[IP_MTU];
@@ -99,7 +107,7 @@ static struct {
     atomic_bool secure;  // the current connection may carry data
     atomic_uint_fast16_t conn, interval, latency;
     atomic_uint_fast32_t idle_since;  // tick when a central connected or lost its session
-    atomic_uint_fast32_t board_ip;  // network byte order, 0 while down
+    atomic_uint_fast32_t board_ip, dns_ip;  // network byte order, 0 while down
     atomic_uint_fast32_t tx_full, tx_foreign, rx_full, rx_nomem;
 } s;
 
@@ -153,6 +161,26 @@ static esp_err_t ble_netif_input(void *h, void *buffer, size_t len, void *eb)
     }
     return ESP_OK;
 }
+
+#if IDF6
+#define NETIF_INPUT ble_netif_input
+#else
+static void ble_netif_input_5(void *h, void *buffer, size_t len, void *eb)
+{
+    if (ble_netif_input(h, buffer, len, eb) != ESP_OK) {
+        atomic_fetch_add(&s.rx_nomem, 1);
+    }
+}
+#define NETIF_INPUT ble_netif_input_5
+
+static esp_err_t esp_netif_set_mtu(esp_netif_t *netif, uint16_t mtu)
+{
+    struct netif *n = esp_netif_get_netif_impl(netif);
+    ESP_RETURN_ON_FALSE(n && mtu && mtu <= IP_MTU, ESP_ERR_INVALID_ARG, TAG, "packet size");
+    n->mtu = mtu;
+    return ESP_OK;
+}
+#endif
 
 // Runs under the lwIP lock, so there is a single writer.
 static esp_err_t driver_transmit(void *h, void *buffer, size_t len)
@@ -219,6 +247,34 @@ static void link_packet(void *ctx, const uint8_t *ip, size_t len)
     }
 }
 
+// Without CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF all interfaces share one DNS
+// server, and the phone's is of no use once the phone is gone.
+static void set_dns(const uint8_t *ip)
+{
+    esp_netif_dns_info_t dns = {.ip.type = ESP_IPADDR_TYPE_V4};
+    memcpy(&dns.ip.u_addr.ip4.addr, ip, 4);
+#if !CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
+    esp_netif_get_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &s.others_dns);
+#endif
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &dns));
+    atomic_store(&s.dns_ip, dns.ip.u_addr.ip4.addr);
+}
+
+static void unset_dns(void)
+{
+    uint32_t ours = atomic_exchange(&s.dns_ip, 0);
+#if !CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
+    esp_netif_dns_info_t now = {0};
+    uint32_t before = s.others_dns.ip.type == ESP_IPADDR_TYPE_V4 ? s.others_dns.ip.u_addr.ip4.addr : 0;
+    if (before && before != ours && esp_netif_get_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &now) == ESP_OK &&
+        now.ip.type == ESP_IPADDR_TYPE_V4 && now.ip.u_addr.ip4.addr == ours) {
+        esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &s.others_dns);
+    }
+#else
+    (void)ours;
+#endif
+}
+
 static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
 {
     bool usable = up && c->upstream;
@@ -229,14 +285,12 @@ static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
         esp_netif_ip_info_t ip = {.netmask.addr = esp_netif_htonl(c->prefix ? ~0u << (32 - c->prefix) : 0)};
         memcpy(&ip.ip.addr, c->board_ip, 4);
         memcpy(&ip.gw.addr, c->gateway_ip, 4);
-        esp_netif_dns_info_t dns = {.ip.type = ESP_IPADDR_TYPE_V4};
-        memcpy(&dns.ip.u_addr.ip4.addr, c->dns_ip, 4);
         xMessageBufferReset(s.tx);
         atomic_store(&s.board_ip, ip.ip.addr);
         ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_ip_info(s.netif, &ip));
         ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_mtu(s.netif, c->ip_mtu));
         esp_netif_action_connected(s.netif, NULL, 0, NULL);
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &dns));
+        set_dns(c->dns_ip);
         s.netif_up = true;
         esp_event_post(POCKETNIC_EVENT, POCKETNIC_EVENT_UP, NULL, 0, pdMS_TO_TICKS(100));
     } else if (!usable && s.netif_up) {
@@ -244,6 +298,7 @@ static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
         atomic_store(&s.board_ip, 0);
         // Clears the address, which makes lwIP abort this interface's connections.
         esp_netif_action_disconnected(s.netif, NULL, 0, NULL);
+        unset_dns();
         esp_event_post(POCKETNIC_EVENT, POCKETNIC_EVENT_DOWN, NULL, 0, pdMS_TO_TICKS(100));
     }
 }
@@ -446,15 +501,13 @@ static void advertise(bool fast)
     }
 }
 
-// Reads the stored bond and opens or closes the board for new pairings.
+// Opens or closes the board for new pairings.
 static void refresh_pairing(void)
 {
-    int bonds = 0;
-    ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &bonds);
-    atomic_store(&s.paired, bonds > 0);
+    atomic_store(&s.paired, owner_exists());
     // NimBLE answers every pairing request with "not supported" at level 1. A
     // phone that is already bonded does not need to pair and is unaffected.
-    ble_hs_cfg.sm_sec_lvl = bonds > 0 ? 1 : 0;
+    ble_hs_cfg.sm_sec_lvl = owner_exists() ? 1 : 0;
 }
 
 static void on_encryption(uint16_t conn, int status)
@@ -462,7 +515,7 @@ static void on_encryption(uint16_t conn, int status)
     struct ble_gap_conn_desc d;
     refresh_pairing();
     bool ok = status == 0 && ble_gap_conn_find(conn, &d) == 0 && d.sec_state.encrypted && d.sec_state.bonded &&
-              d.sec_state.key_size == 16;
+              d.sec_state.key_size == 16 && owner_is(&d.peer_id_addr);
     ESP_LOGI(TAG, "encryption %s, status %d, %s", ok ? "on" : "refused", status,
              atomic_load(&s.paired) ? "paired" : "not paired");
     atomic_store(&s.idle_since, xTaskGetTickCount());
@@ -571,6 +624,9 @@ static void on_sync(void)
         return;
     }
     if (SECURE) {
+        // Only now: NimBLE may install its own store while it starts.
+        owner_install();
+        ble_hs_misc_restore_irks();
         refresh_pairing();
     }
     advertise(true);
@@ -588,9 +644,13 @@ static void host_task(void *arg)
 
 static esp_err_t create_netif(void)
 {
-    static const struct esp_netif_netstack_config STACK = {.lwip = {.init_fn = ble_netif_init, .input_fn = ble_netif_input}};
+    static const struct esp_netif_netstack_config STACK = {.lwip = {.init_fn = ble_netif_init, .input_fn = NETIF_INPUT}};
     const esp_netif_inherent_config_t base = {
-        .if_key = "BLE_POCKETNIC", .if_desc = "ble", .route_prio = s.cfg.route_prio, .mtu = IP_MTU};
+        .if_key = "BLE_POCKETNIC", .if_desc = "ble", .route_prio = s.cfg.route_prio,
+#if IDF6
+        .mtu = IP_MTU,
+#endif
+    };
     const esp_netif_driver_ifconfig_t driver = {.handle = &s, .transmit = driver_transmit};
     const esp_netif_config_t cfg = {.base = &base, .driver = &driver, .stack = &STACK};
     s.netif = esp_netif_new(&cfg);
@@ -602,21 +662,22 @@ static esp_err_t create_netif(void)
 static esp_err_t start_ble(void)
 {
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "BLE");
-    ble_hs_cfg.sync_cb = on_sync;
-    ble_hs_cfg.reset_cb = on_reset;
+    // Start from nothing: other Bluetooth code may have left its settings here. No
+    // store_status_cb on purpose, the store has room for the owner only.
+    s.others_cfg = ble_hs_cfg;
+    s.others_mtu = ble_att_preferred_mtu();
+    ble_hs_cfg = (struct ble_hs_cfg){.sync_cb = on_sync, .reset_cb = on_reset};
     if (SECURE) {
         ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
         ble_hs_cfg.sm_bonding = 1;
         ble_hs_cfg.sm_sc = 1;
         // Not sm_sc_only: NimBLE then also demands a code entered by the user for
-        // every attribute, and refuses a phone that paired without one. Legacy
-        // pairing is left out of the build instead (see the check above).
+        // every attribute, and refuses a phone that paired without one. A key from
+        // legacy pairing is refused by our own store instead.
         ble_hs_cfg.sm_sc_only = 0;
         ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
         ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-        // No store_status_cb on purpose: the default "remove the oldest bond"
-        // helper would let a stranger push the owner out.
-        ble_store_config_init();
+        ble_store_config_init();  // for the board's own identity; see on_sync() for the phone's key
     }
     ble_svc_gap_init();
     ble_svc_gatt_init();
@@ -627,6 +688,7 @@ static esp_err_t start_ble(void)
     if (rc != 0) {
         ESP_LOGE(TAG, "BLE service setup failed, rc=%d", rc);
         nimble_port_deinit();
+        ble_hs_cfg = s.others_cfg;
         return ESP_FAIL;
     }
     nimble_port_freertos_init(host_task);
@@ -713,7 +775,10 @@ static esp_err_t stop(void)
         ble_npl_event_deinit(&s.forget);
         s.can_forget = false;
     }
-    ESP_RETURN_ON_ERROR(nimble_port_deinit(), TAG, "BLE");
+    ble_att_set_preferred_mtu(s.others_mtu);
+    esp_err_t err = nimble_port_deinit();
+    ble_hs_cfg = s.others_cfg;
+    ESP_RETURN_ON_ERROR(err, TAG, "BLE");
     ESP_LOGI(TAG, "stopped, Bluetooth is free");
     return ESP_OK;
 }
@@ -721,7 +786,7 @@ static esp_err_t stop(void)
 static void forget_on_host(struct ble_npl_event *ev)
 {
     uint16_t conn = atomic_load(&s.conn);
-    ble_store_clear();
+    owner_forget();
     refresh_pairing();
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
@@ -772,6 +837,7 @@ void pocketnic_get_status(pocketnic_status_t *out)
     *out = (pocketnic_status_t){
         .link = s.link.stats, .tx_queue_full = atomic_load(&s.tx_full), .tx_foreign_source = atomic_load(&s.tx_foreign),
         .rx_queue_full = atomic_load(&s.rx_full), .rx_no_memory = atomic_load(&s.rx_nomem), .att_payload = s.link.pdu_max,
-        .conn_interval_us_div_1250 = atomic_load(&s.interval), .connected = s.link.connected, .up = s.netif_up,
+        .conn_interval_us_div_1250 = atomic_load(&s.interval), .dns.addr = atomic_load(&s.dns_ip), .connected = s.link.connected,
+        .up = s.netif_up,
         .paired = atomic_load(&s.paired), .encrypted = SECURE && atomic_load(&s.secure)};
 }

@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../src/pace.h"
+#include "../src/pnic_pace.h"
 
 #define check(x) ((x) ? (void)0 : (fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #x), abort()))
 

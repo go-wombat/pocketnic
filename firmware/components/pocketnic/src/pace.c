@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "pace.h"
+#include "pnic_pace.h"
 
 void pace_start(pace_t *p, uint32_t now) { *p = (pace_t){.last_ms = now}; }
 
