@@ -27,7 +27,7 @@ static QueueHandle_t queue;
 static TaskHandle_t task;
 static atomic_uint_fast32_t lost;
 
-bool report_init(TaskHandle_t worker)
+bool pnic_report_init(TaskHandle_t worker)
 {
     task = worker;
     queue = xQueueCreate(KEPT, sizeof(line_t));
@@ -57,7 +57,7 @@ void pocketnic_report(bool problem, const char *format, ...)
     xTaskNotifyGive(task);
 }
 
-bool report_send(pnic_link_t *link)
+bool pnic_report_send(pnic_link_t *link)
 {
     static line_t l;
     static bool waiting;
@@ -83,7 +83,7 @@ bool report_send(pnic_link_t *link)
     return true;
 }
 
-void report_restart(void)
+void pnic_report_restart(void)
 {
     const char *why = NULL;
     switch (esp_reset_reason()) {
@@ -97,7 +97,7 @@ void report_restart(void)
     pocketnic_report(true, "Restarted: %s", why);
 }
 
-void report_disconnect(int reason)
+void pnic_report_disconnect(int reason)
 {
     const char *why;
     switch (reason) {

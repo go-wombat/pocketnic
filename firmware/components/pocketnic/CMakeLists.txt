@@ -1,4 +1,5 @@
-idf_component_register(SRCS "src/owner.c" "src/pace.c" "src/pnic_link.c" "src/pocketnic.c" "src/report.c" "src/request.c" "src/route.c"
+idf_component_register(SRCS "src/netif.c" "src/owner.c" "src/pace.c" "src/pnic_link.c" "src/pocketnic.c"
+                            "src/radio.c" "src/report.c" "src/request.c" "src/route.c"
                        INCLUDE_DIRS "src"
                        REQUIRES esp_netif esp_event
                        PRIV_REQUIRES bt lwip nvs_flash esp_timer

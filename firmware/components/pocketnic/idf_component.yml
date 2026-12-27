@@ -1,0 +1,16 @@
+version: "0.1.0"
+description: "Internet for an ESP32 through a paired iPhone, over Bluetooth LE. HTTPS, WebSocket and MQTT code works unchanged."
+url: https://pocketnic.dev
+repository: https://github.com/go-wombat/pocketnic.git
+repository_info:
+  path: firmware/components/pocketnic
+documentation: https://github.com/go-wombat/pocketnic#readme
+issues: https://github.com/go-wombat/pocketnic/issues
+license: Apache-2.0
+tags: [bluetooth, ble, network, iphone, ios, nimble, esp-netif]
+targets: [esp32s3, esp32c5, esp32c6]
+dependencies:
+  idf: ">=5.5.5"
+files:
+  exclude:
+    - host_test/**/*

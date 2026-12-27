@@ -57,16 +57,16 @@ static void load(void)
     }
 }
 
-bool owner_exists(void) { return (o.ours.flags & HAS_KEY) && (o.peers.flags & HAS_KEY); }
+bool pnic_owner_exists(void) { return (o.ours.flags & HAS_KEY) && (o.peers.flags & HAS_KEY); }
 
 static bool same(const ble_addr_t *a) { return (a->type & 1) == o.addr_type && memcmp(a->val, o.addr, 6) == 0; }
 
-bool owner_is(const ble_addr_t *peer) { return owner_exists() && same(peer); }
+bool pnic_owner_is(const ble_addr_t *peer) { return pnic_owner_exists() && same(peer); }
 
 // NimBLE asks for "anybody" with an empty address.
 static bool matches(const ble_addr_t *a, uint8_t index)
 {
-    return index == 0 && owner_exists() && (ble_addr_cmp(a, BLE_ADDR_ANY) == 0 || same(a));
+    return index == 0 && pnic_owner_exists() && (ble_addr_cmp(a, BLE_ADDR_ANY) == 0 || same(a));
 }
 
 static ble_addr_t address(void)
@@ -130,8 +130,8 @@ static int write_key(half_t *half, const struct ble_store_value_sec *v)
         return BLE_HS_ENOTSUP;
     }
     if (!same(&v->peer_addr)) {
-        if (owner_exists()) {
-            return BLE_HS_ENOTSUP;  // only owner_forget() makes room
+        if (pnic_owner_exists()) {
+            return BLE_HS_ENOTSUP;  // only pnic_owner_forget() makes room
         }
         memset(&o, 0, sizeof(o));
         o.version = VERSION;
@@ -155,7 +155,7 @@ static int write_item(int type, const union ble_store_value *value)
     }
     if (type == BLE_STORE_OBJ_TYPE_CCCD) {
         const struct ble_store_value_cccd *v = &value->cccd;
-        if (!owner_is(&v->peer_addr) || !v->chr_val_handle) {
+        if (!pnic_owner_is(&v->peer_addr) || !v->chr_val_handle) {
             return BLE_HS_ENOENT;
         }
         int i = find(v->chr_val_handle, 0);
@@ -170,7 +170,7 @@ static int write_item(int type, const union ble_store_value *value)
             return 0;  // spare the flash
         }
         o.subscriptions[i].handle = v->chr_val_handle;
-        o.subscriptions[i].flags = v->flags;
+        o.subscriptions[i].flags = (uint8_t)v->flags;  // only two bits are defined
         o.subscriptions[i].changed = v->value_changed;
         return save();
     }
@@ -189,7 +189,7 @@ static int delete_item(int type, const union ble_store_key *key)
     return BLE_HS_ENOENT;  // NimBLE itself may not delete the owner
 }
 
-void owner_install(void)
+void pnic_owner_install(void)
 {
     load();
     ble_hs_cfg.store_read_cb = read_item;
@@ -197,7 +197,7 @@ void owner_install(void)
     ble_hs_cfg.store_delete_cb = delete_item;
 }
 
-void owner_forget(void)
+void pnic_owner_forget(void)
 {
     memset(&o, 0, sizeof(o));
     save();

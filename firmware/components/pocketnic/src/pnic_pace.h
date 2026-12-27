@@ -26,13 +26,13 @@ typedef struct {
     bool asked, want_slow, refused;
 } pace_t;
 
-void pace_start(pace_t *p, uint32_t now);
-void pace_packet(pace_t *p, uint32_t now);
+void pnic_pace_start(pace_t *p, uint32_t now);
+void pnic_pace_packet(pace_t *p, uint32_t now);
 // The board starts something new, so more packets will follow: do not wait for a burst.
-void pace_open(pace_t *p, uint32_t now);
-// What to ask the phone for now. Anything but PACE_KEEP must be followed by pace_answer().
-pace_ask_t pace_poll(pace_t *p, uint32_t now, bool slow);
+void pnic_pace_open(pace_t *p, uint32_t now);
+// What to ask the phone for now. Anything but PACE_KEEP must be followed by pnic_pace_answer().
+pace_ask_t pnic_pace_poll(pace_t *p, uint32_t now, bool slow);
 // The connection timing changed or the request failed; slow is the timing in use.
-void pace_answer(pace_t *p, uint32_t now, bool slow);
-// How long the caller may sleep before the next pace_poll() if no packet comes.
-uint32_t pace_wait(const pace_t *p, uint32_t now, bool slow);
+void pnic_pace_answer(pace_t *p, uint32_t now, bool slow);
+// How long the caller may sleep before the next pnic_pace_poll() if no packet comes.
+uint32_t pnic_pace_wait(const pace_t *p, uint32_t now, bool slow);

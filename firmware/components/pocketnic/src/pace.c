@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pnic_pace.h"
 
-void pace_start(pace_t *p, uint32_t now) { *p = (pace_t){.last_ms = now}; }
+void pnic_pace_start(pace_t *p, uint32_t now) { *p = (pace_t){.last_ms = now}; }
 
-void pace_packet(pace_t *p, uint32_t now)
+void pnic_pace_packet(pace_t *p, uint32_t now)
 {
     if (now - p->last_ms > PACE_GAP_MS) {
         p->burst = 0;
@@ -14,7 +14,7 @@ void pace_packet(pace_t *p, uint32_t now)
     p->last_ms = now;
 }
 
-void pace_open(pace_t *p, uint32_t now)
+void pnic_pace_open(pace_t *p, uint32_t now)
 {
     p->burst = PACE_BURST;
     p->last_ms = now;
@@ -28,7 +28,7 @@ static uint32_t left(uint32_t since, uint32_t limit, uint32_t now)
     return passed >= limit ? 0 : limit - passed;
 }
 
-uint32_t pace_wait(const pace_t *p, uint32_t now, bool slow)
+uint32_t pnic_pace_wait(const pace_t *p, uint32_t now, bool slow)
 {
     if (p->asked) {
         return PACE_FOREVER;
@@ -44,9 +44,9 @@ uint32_t pace_wait(const pace_t *p, uint32_t now, bool slow)
     return quiet > retry ? quiet : retry;
 }
 
-pace_ask_t pace_poll(pace_t *p, uint32_t now, bool slow)
+pace_ask_t pnic_pace_poll(pace_t *p, uint32_t now, bool slow)
 {
-    if (pace_wait(p, now, slow)) {
+    if (pnic_pace_wait(p, now, slow)) {
         return PACE_KEEP;
     }
     p->asked = true;
@@ -54,7 +54,7 @@ pace_ask_t pace_poll(pace_t *p, uint32_t now, bool slow)
     return slow ? PACE_FAST : PACE_SLOW;
 }
 
-void pace_answer(pace_t *p, uint32_t now, bool slow)
+void pnic_pace_answer(pace_t *p, uint32_t now, bool slow)
 {
     if (!p->asked) {
         return;  // the phone changed the timing by itself

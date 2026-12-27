@@ -33,7 +33,7 @@ The Bluetooth connection is encrypted as well:
 
 ## Add it to your project
 
-You need ESP-IDF 6.0 and an ESP32-S3, C5 or C6. PSRAM is not needed.
+You need ESP-IDF 6.0, or 5.5.5 and newer, and an ESP32-S3, C5 or C6. PSRAM is not needed.
 
 1. In `main/idf_component.yml`:
 
@@ -239,6 +239,7 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 | Path | Contents |
 |---|---|
 | [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component, also an Arduino library |
+| [`examples/https_request`](firmware/components/pocketnic/examples/https_request) in it | the smallest complete program |
 | [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
 | [`docs/switch-from-wifi.md`](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries work |
 | `tools/test.sh` | tests that run without a board |

@@ -1,0 +1,4 @@
+dependencies:
+  go-wombat/pocketnic:
+    version: "*"
+    override_path: ../../..  # the copy that this example came with

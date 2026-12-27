@@ -1,0 +1,2 @@
+# Keep listening after received data, for faster downloads.
+CONFIG_BT_LE_CTRL_SLV_FAST_RX_CONN_DATA_EN=y

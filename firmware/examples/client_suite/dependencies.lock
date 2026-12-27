@@ -26,6 +26,7 @@ dependencies:
 direct_dependencies:
 - espressif/esp_websocket_client
 - espressif/mqtt
-manifest_hash: 49a55aea73161317c9440226cf457565d4f9c2630de5136ed8a16e4572bbf9d3
+- idf
+manifest_hash: af0f0e73881edcdb674f17c7fdc3938189736d9b28c17849591618b710f55869
 target: esp32s3
 version: 3.0.0

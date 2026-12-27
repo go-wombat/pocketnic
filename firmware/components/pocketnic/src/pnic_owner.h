@@ -9,7 +9,7 @@
 #include "host/ble_hs.h"
 
 // Reads the key from flash and makes NimBLE use this store until ble_hs_cfg changes.
-void owner_install(void);
-bool owner_exists(void);
-bool owner_is(const ble_addr_t *peer);
-void owner_forget(void);
+void pnic_owner_install(void);
+bool pnic_owner_exists(void);
+bool pnic_owner_is(const ble_addr_t *peer);
+void pnic_owner_forget(void);
