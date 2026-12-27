@@ -27,6 +27,7 @@
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_pm.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -268,6 +269,11 @@ void app_main(void)
     usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     usb_serial_jtag_vfs_use_driver();
+
+#if CONFIG_PM_ENABLE  // built with sdkconfig.sleep
+    esp_pm_config_t pm = {.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, .min_freq_mhz = CONFIG_XTAL_FREQ, .light_sleep_enable = true};
+    ESP_ERROR_CHECK(esp_pm_configure(&pm));
+#endif
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

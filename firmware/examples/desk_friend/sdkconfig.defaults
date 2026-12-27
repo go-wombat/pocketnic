@@ -22,3 +22,6 @@ CONFIG_BT_NIMBLE_SM_LEGACY=n
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_HAVE_TIME_DATE=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240
+# While quiet, the board skips most calls of the phone. After data it then listens
+# at the next call at once instead of skipping again. Not available on every chip.
+CONFIG_BT_LE_CTRL_SLV_FAST_RX_CONN_DATA_EN=y

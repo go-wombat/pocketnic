@@ -12,10 +12,12 @@
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <sys/param.h>
 
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_netif_net_stack.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/message_buffer.h"
 #include "freertos/task.h"
@@ -28,6 +30,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#include "pace.h"
 #include "report.h"
 
 #if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
@@ -61,11 +64,12 @@ enum {
     SESSION_WAIT_MS = 10000,  // then a central without a session is disconnected
     PAIRING_WAIT_MS = 45000,  // the same while unpaired: the user has to answer a prompt
     LOSS_REPORT_MS = 5000,    // at most one report about lost packets in this time
+    FAST_ITVL_MAX = 24,       // 30 ms, in units of 1.25 ms
     SPARE_MBUFS = 6,    // left for the BLE host's own responses
 };
 
 // First byte of every item in the receive queue.
-enum { ITEM_PDU, ITEM_OPEN, ITEM_CLOSED, ITEM_ATT };
+enum { ITEM_PDU, ITEM_OPEN, ITEM_CLOSED, ITEM_ATT, ITEM_TIMING };
 
 // 7E570101-2C4B-4B0E-9A53-6F1D0C9E4A10 (service), ...02 to phone, ...03 to board.
 #define PNIC_UUID(n) \
@@ -80,13 +84,14 @@ static struct {
     TaskHandle_t worker;
     MessageBufferHandle_t rx, tx;
     pnic_link_t link;
+    pace_t pace;  // worker task only
     uint8_t reassembly[IP_MTU], sending[IP_MTU];
     uint16_t to_phone_handle;
     uint8_t own_addr_type;
     bool netif_up, radio_busy;
     atomic_bool paired;
     atomic_bool secure;  // the current connection may carry data
-    atomic_uint_fast16_t conn, interval;
+    atomic_uint_fast16_t conn, interval, latency;
     atomic_uint_fast32_t idle_since;  // tick when a central connected or lost its session
     atomic_uint_fast32_t board_ip;  // network byte order, 0 while down
     atomic_uint_fast32_t tx_full, tx_foreign, rx_full, rx_nomem;
@@ -154,6 +159,36 @@ static esp_err_t driver_transmit(void *h, void *buffer, size_t len)
     return ESP_OK;
 }
 
+// ---- Connection timing (worker task) ---------------------------------------------
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static bool timing_slow(void) { return atomic_load(&s.interval) > FAST_ITVL_MAX || atomic_load(&s.latency) > 0; }
+
+// While packets flow, meet the phone every 15-30 ms. When it is quiet, the phone
+// calls every 60 ms and the board answers every 15th call, 0.9 s apart; the board
+// can still start by itself at the next call. Within Apple's limits (QA1931).
+// Rarer calls with fewer skipped (180 ms, every 5th) also spare the phone, but
+// speeding up again took 2-5 s instead of 1.4 s and slowed every first request.
+// These are requests: the phone decides.
+static void adjust_timing(void)
+{
+    static const struct ble_gap_upd_params FAST = {.itvl_min = 12, .itvl_max = FAST_ITVL_MAX, .supervision_timeout = 400};
+    static const struct ble_gap_upd_params SLOW = {
+        .itvl_min = 36, .itvl_max = 48, .latency = 14, .supervision_timeout = 600};
+    if (!s.link.up) {
+        return;
+    }
+    pace_ask_t ask = pace_poll(&s.pace, now_ms(), timing_slow());
+    if (ask != PACE_KEEP) {
+        int rc = ble_gap_update_params(atomic_load(&s.conn), ask == PACE_FAST ? &FAST : &SLOW);
+        if (rc != 0) {
+            ESP_LOGD(TAG, "timing request failed, rc=%d", rc);
+            pace_answer(&s.pace, now_ms(), timing_slow());
+        }
+    }
+}
+
 // ---- Link callbacks (worker task) ----------------------------------------------
 
 static bool link_send(void *ctx, const uint8_t *pdu, size_t len)
@@ -172,6 +207,7 @@ static bool link_send(void *ctx, const uint8_t *pdu, size_t len)
 
 static void link_packet(void *ctx, const uint8_t *ip, size_t len)
 {
+    pace_packet(&s.pace, now_ms());
     if (s.netif_up && esp_netif_receive(s.netif, (void *)ip, len, NULL) != ESP_OK) {
         atomic_fetch_add(&s.rx_nomem, 1);
     }
@@ -180,6 +216,7 @@ static void link_packet(void *ctx, const uint8_t *ip, size_t len)
 static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
 {
     bool usable = up && c->upstream;
+    pace_start(&s.pace, now_ms());
     atomic_store(&s.idle_since, xTaskGetTickCount());
     ESP_LOGI(TAG, "session %s, phone %s, reason %d", up ? "up" : "down", c->upstream ? "online" : "offline", reason);
     if (usable && !s.netif_up) {
@@ -257,9 +294,21 @@ static bool receive_one(void)
     case ITEM_PDU: pnic_link_receive(&s.link, item + 1, n - 1); break;
     case ITEM_OPEN: pnic_link_connected(&s.link, item[1]); break;
     case ITEM_ATT: pnic_link_set_pdu_max(&s.link, item[1]); break;
+    case ITEM_TIMING: pace_answer(&s.pace, now_ms(), timing_slow()); break;
     case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
     }
     return true;
+}
+
+// A DNS question or a new TCP connection, as opposed to a keep-alive.
+static bool opens_something(const uint8_t *ip, size_t len)
+{
+    size_t header = (ip[0] & 0x0f) * 4;
+    if (len < header + 14) {
+        return false;
+    }
+    const uint8_t *p = ip + header;
+    return (ip[9] == 6 && (p[13] & 0x02)) || (ip[9] == 17 && p[2] == 0 && p[3] == 53);
 }
 
 // Hands the next IP packet to the link if it is free. Returns true if one went out.
@@ -269,6 +318,9 @@ static bool send_one(void)
         return false;
     }
     size_t len = xMessageBufferReceive(s.tx, s.sending, sizeof(s.sending), 0);
+    if (len) {
+        (opens_something(s.sending, len) ? pace_open : pace_packet)(&s.pace, now_ms());
+    }
     return len && pnic_link_transmit(&s.link, s.sending, len);
 }
 
@@ -278,9 +330,12 @@ static void worker(void *arg)
     while (true) {
         uint16_t conn = atomic_load(&s.conn);
         bool waiting = conn != BLE_HS_CONN_HANDLE_NONE && !s.link.up;
-        ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1
-                                 : waiting || losses ? pdMS_TO_TICKS(1000)
-                                              : portMAX_DELAY);
+        uint32_t quiet = s.link.up ? pace_wait(&s.pace, now_ms(), timing_slow()) : PACE_FOREVER;
+        TickType_t wait = quiet == PACE_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(quiet) + 1;
+        if (waiting || losses) {
+            wait = MIN(wait, pdMS_TO_TICKS(1000));
+        }
+        ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1 : wait);
         if (waiting && !s.link.up) {
             drop_silent_phone(conn);
         }
@@ -295,6 +350,7 @@ static void worker(void *arg)
                 more |= report_send(&s.link);
             }
         } while (more && !s.radio_busy);
+        adjust_timing();
         losses = report_losses();
         // A packet may still be waiting while credit or the radio blocks us; the
         // next CREDIT or the retry timer brings us back here.
@@ -409,6 +465,7 @@ static void note_interval(uint16_t conn)
     struct ble_gap_conn_desc d;
     if (ble_gap_conn_find(conn, &d) == 0) {
         atomic_store(&s.interval, d.conn_itvl);
+        atomic_store(&s.latency, d.conn_latency);
         ESP_LOGI(TAG, "connection interval %d us, latency %d", d.conn_itvl * 1250, d.conn_latency);
     }
 }
@@ -423,7 +480,6 @@ static void on_connect(uint16_t conn)
     // Requests only; the phone decides.
     ble_gap_set_data_len(conn, 251, 2120);
     ble_gap_set_prefered_le_phy(conn, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
-    ble_gap_update_params(conn, &(struct ble_gap_upd_params){.itvl_min = 12, .itvl_max = 24, .supervision_timeout = 400});
 }
 
 static void on_disconnect(int reason)
@@ -462,7 +518,11 @@ static int on_gap(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_REPEAT_PAIRING:
         return BLE_GAP_REPEAT_PAIRING_IGNORE;  // never replace a stored key
     case BLE_GAP_EVENT_CONN_UPDATE:
+        if (event->conn_update.status != 0) {
+            ESP_LOGI(TAG, "new timing refused, status %d", event->conn_update.status);
+        }
         note_interval(event->conn_update.conn_handle);
+        queue_event(ITEM_TIMING, 0);
         break;
     case BLE_GAP_EVENT_MTU:
         queue_event(ITEM_ATT, att_payload(event->mtu.conn_handle));
