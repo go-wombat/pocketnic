@@ -86,7 +86,7 @@ Already have a project on Wi-Fi? See [Switch your project from Wi-Fi](docs/switc
 
 ## Keep a connection open
 
-When the phone is locked and there is no traffic for about 10 seconds, iOS pauses the app. Open connections are then lost, unless you do one of these:
+When the phone is locked and there is no traffic for about 10 seconds, iOS pauses the app. Open connections are then lost. This is how to deal with it:
 
 - **Requests from the board** are not affected. They wake the app.
 - **To receive messages at any time**, set a short keep-alive. For MQTT, use 16 seconds or less:
