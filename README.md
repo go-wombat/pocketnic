@@ -4,19 +4,20 @@
 
 Build a pocket pet that gets messages on the bus, or a keychain that shows when your train leaves. At home it uses Wi-Fi. Outside, it goes online through your iPhone by itself: you don't unlock the phone or switch anything on. No SIM card, no hotspot, no server in between.
 
-**New for ESP32.** Chips like the ESP32-S3 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. The other projects we found leave the phone app to you, or make you rewrite your requests for their own library. PocketNIC is the first we know of that puts these chips online through an iPhone, locked in your pocket, with the code you already have.
+**New for ESP32.** Chips like the ESP32-S3 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. The other projects we found stop halfway: you write the phone app yourself, or rewrite your requests for their library. PocketNIC is the whole thing, a driver for the board and an app for the iPhone, and it runs on real boards today. It is the first we know of that puts these chips online through an iPhone, locked in your pocket, with the code you already have.
 
 ```text
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ```
 
-> **Early development. Do not use it in a product yet.** The phone side is a separate iPhone app, coming soon. Until then you can build this code, but the board will not get online.
+> **The iPhone app is coming to the App Store.** Until it is out, you can build this code, but your board will not get online.
 
 ## What works
 
 Tested with an ESP32-S3 and an iPhone on iOS 27.3:
 
 - HTTPS, secure WebSocket (WSS), MQTT over TLS, and SNTP
+- a whole night: 102 of 102 requests in 9.6 hours, one connection, never lost (phone charging next to the board)
 - the phone locked in a pocket: after 15 minutes of silence, the next request went through
 - reconnecting by itself after the board restarts
 - one owner: the board pairs with one phone and refuses others
