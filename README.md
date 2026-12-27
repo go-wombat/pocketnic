@@ -1,8 +1,10 @@
 # PocketNIC
 
-Internet for an ESP32-S3 through a nearby phone, over Bluetooth LE. No Wi-Fi password, no SIM card, no server in between.
+![Your ESP32 gadget stays online when you leave home. No Wi-Fi around? It uses the iPhone in your pocket.](docs/banner.png)
 
-PocketNIC adds a normal network interface to ESP-IDF. Your existing code (`esp_http_client`, WebSocket, MQTT, SNTP, sockets) works without changes.
+Build a pocket pet that gets messages on the bus, or a keychain that shows when your train leaves. At home it uses Wi-Fi. Outside, it goes online through your iPhone by itself: you don't unlock the phone or switch anything on. No SIM card, no hotspot, no server in between.
+
+**New for ESP32.** Chips like the ESP32-S3 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. The other projects we found leave the phone app to you, or make you rewrite your requests for their own library. PocketNIC is the first we know of that puts these chips online through an iPhone, locked in your pocket, with the code you already have.
 
 ```text
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
