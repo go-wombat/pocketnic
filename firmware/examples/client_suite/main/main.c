@@ -38,6 +38,10 @@
 #include "pocketnic_route.h"
 #include "realtime.h"
 #include "wifi.h"
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "soc/pcr_reg.h"
+#include "soc/soc.h"
+#endif
 
 #define BUTTON GPIO_NUM_0  // BOOT, low while pressed
 #define BUTTON_POLL_MS 100
@@ -260,6 +264,11 @@ static void start_button(void)
 
 void app_main(void)
 {
+#if CONFIG_IDF_TARGET_ESP32C5
+    // With the console on USB, ESP-IDF 6.0.2 switches UART0's clock off. A reset over USB
+    // keeps it off, and the chip's ROM then waits for UART0 forever.
+    REG_SET_BIT(PCR_UART0_SCLK_CONF_REG, PCR_UART0_SCLK_EN);
+#endif
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
@@ -322,6 +331,14 @@ void app_main(void)
         } else if (realtime(line)) {
         } else if (strncmp(line, "forget", 6) == 0) {
             forget();
+        } else if (strncmp(line, "stop", 4) == 0) {
+            int64_t start = esp_timer_get_time();
+            err = pocketnic_stop();
+            printf("STOP,%s,%lld,%u\n", esp_err_to_name(err), (esp_timer_get_time() - start) / 1000,
+                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        } else if (strncmp(line, "start", 5) == 0) {
+            radio_on_us = esp_timer_get_time();
+            printf("START,%s\n", esp_err_to_name(pocketnic_start(&cfg)));
         } else if (strncmp(line, "status", 6) == 0) {
             status();
         }

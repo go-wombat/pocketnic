@@ -42,6 +42,13 @@ typedef struct {
 } pocketnic_status_t;
 
 esp_err_t pocketnic_start(const pocketnic_config_t *config);
+// Switches Bluetooth off completely, so that your program can use it for something
+// else. Open connections through the phone end; Wi-Fi is not affected. The phone stays
+// paired and comes back by itself after the next pocketnic_start().
+// The interface and about 25 KB of memory stay, everything else is freed. Shut your own
+// Bluetooth code down before you start again. Takes up to a few seconds; do not call it
+// from a Bluetooth callback.
+esp_err_t pocketnic_stop(void);
 // Deletes the owner's keys and allows the next phone to pair. Offer this only to
 // someone holding the device, for example through a long button press.
 esp_err_t pocketnic_forget_phone(void);

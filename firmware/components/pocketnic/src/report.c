@@ -63,6 +63,9 @@ bool report_send(pnic_link_t *link)
     static bool waiting;
     unsigned n = atomic_load(&lost);
     line_t next;
+    if (!queue) {
+        return false;
+    }
     if (!waiting && link->up && n && xQueuePeek(queue, &next, 0) == pdTRUE) {
         l = (line_t){.at_us = next.at_us, .problem = true};  // they were older than the next one
         l.len = snprintf(l.text, sizeof(l.text), "%u older reports were dropped", n);

@@ -20,6 +20,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/message_buffer.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
@@ -66,10 +67,11 @@ enum {
     LOSS_REPORT_MS = 5000,    // at most one report about lost packets in this time
     FAST_ITVL_MAX = 24,       // 30 ms, in units of 1.25 ms
     SPARE_MBUFS = 6,    // left for the BLE host's own responses
+    HOST_WAIT_MS = 3000,  // for the BLE host to come up, before it can be stopped
 };
 
 // First byte of every item in the receive queue.
-enum { ITEM_PDU, ITEM_OPEN, ITEM_CLOSED, ITEM_ATT, ITEM_TIMING };
+enum { ITEM_PDU, ITEM_OPEN, ITEM_CLOSED, ITEM_ATT, ITEM_TIMING, ITEM_STOPPED };
 
 // 7E570101-2C4B-4B0E-9A53-6F1D0C9E4A10 (service), ...02 to phone, ...03 to board.
 #define PNIC_UUID(n) \
@@ -83,12 +85,16 @@ static struct {
     esp_netif_t *netif;
     TaskHandle_t worker;
     MessageBufferHandle_t rx, tx;
+    SemaphoreHandle_t parked;  // the worker no longer uses BLE
+    struct ble_npl_event forget;
+    bool can_forget;  // the event above exists
     pnic_link_t link;
     pace_t pace;  // worker task only
     uint8_t reassembly[IP_MTU], sending[IP_MTU];
     uint16_t to_phone_handle;
     uint8_t own_addr_type;
     bool netif_up, radio_busy;
+    atomic_bool running;  // from pocketnic_start() to pocketnic_stop()
     atomic_bool paired;
     atomic_bool secure;  // the current connection may carry data
     atomic_uint_fast16_t conn, interval, latency;
@@ -296,6 +302,10 @@ static bool receive_one(void)
     case ITEM_ATT: pnic_link_set_pdu_max(&s.link, item[1]); break;
     case ITEM_TIMING: pace_answer(&s.pace, now_ms(), timing_slow()); break;
     case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
+    case ITEM_STOPPED:
+        pnic_link_disconnected(&s.link);  // without a link this task makes no BLE calls
+        xSemaphoreGive(s.parked);
+        break;
     }
     return true;
 }
@@ -417,6 +427,9 @@ static int on_gap(struct ble_gap_event *event, void *arg);
 // then every 152.5 ms to save power.
 static void advertise(bool fast)
 {
+    if (!atomic_load(&s.running)) {
+        return;  // stopping
+    }
     struct ble_hs_adv_fields fields = {
         .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
         .uuids128 = &SERVICE, .num_uuids128 = 1, .uuids128_is_complete = 1,
@@ -611,15 +624,44 @@ static esp_err_t start_ble(void)
     rc = rc ? rc : ble_gatts_add_svcs(SERVICES);
     rc = rc ? rc : ble_svc_gap_device_name_set(s.cfg.device_name);
     rc = rc ? rc : ble_att_set_preferred_mtu(PDU_MAX + 3);
-    ESP_RETURN_ON_FALSE(rc == 0, ESP_FAIL, TAG, "BLE service setup failed, rc=%d", rc);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "BLE service setup failed, rc=%d", rc);
+        nimble_port_deinit();
+        return ESP_FAIL;
+    }
     nimble_port_freertos_init(host_task);
     return ESP_OK;
 }
 
-esp_err_t pocketnic_start(const pocketnic_config_t *config)
+// Everything that is not Bluetooth. Created once and kept, so that a stop cannot pull
+// the interface or a queue away from another task.
+static esp_err_t prepare(void)
 {
     static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state};
-    ESP_RETURN_ON_FALSE(!s.worker, ESP_ERR_INVALID_STATE, TAG, "already started");
+    s.rx = s.rx ? s.rx : xMessageBufferCreate(RX_QUEUE);
+    s.tx = s.tx ? s.tx : xMessageBufferCreate(TX_QUEUE);
+    s.parked = s.parked ? s.parked : xSemaphoreCreateBinary();
+    ESP_RETURN_ON_FALSE(s.rx && s.tx && s.parked, ESP_ERR_NO_MEM, TAG, "no memory for queues");
+    if (!s.netif) {
+        ESP_RETURN_ON_ERROR(create_netif(), TAG, "interface");
+    }
+    pnic_link_init(&s.link, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
+    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
+                        "cannot create the task");
+    if (report_init(s.worker)) {
+        report_restart();
+    } else {
+        ESP_LOGW(TAG, "no memory for reports, going on without");
+    }
+    return ESP_OK;
+}
+
+// Start, stop and forget may come from different tasks, such as a button and a menu.
+static atomic_flag busy = ATOMIC_FLAG_INIT;
+
+static esp_err_t start(const pocketnic_config_t *config)
+{
+    ESP_RETURN_ON_FALSE(!atomic_load(&s.running), ESP_ERR_INVALID_STATE, TAG, "already started");
     ESP_RETURN_ON_FALSE(config && config->device_name && strlen(config->device_name) <= 8, ESP_ERR_INVALID_ARG, TAG,
                         "device name is missing or longer than 8 bytes");
     if (!SECURE) {
@@ -627,16 +669,53 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     }
     s.cfg = *config;
     atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
-    s.rx = xMessageBufferCreate(RX_QUEUE);
-    s.tx = xMessageBufferCreate(TX_QUEUE);
-    ESP_RETURN_ON_FALSE(s.rx && s.tx, ESP_ERR_NO_MEM, TAG, "no memory for queues");
-    pnic_link_init(&s.link, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
-    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
-                        "cannot create the task");
-    ESP_RETURN_ON_FALSE(report_init(s.worker), ESP_ERR_NO_MEM, TAG, "no memory for reports");
-    report_restart();
-    ESP_RETURN_ON_ERROR(create_netif(), TAG, "interface");
-    return start_ble();
+    if (!s.worker) {
+        ESP_RETURN_ON_ERROR(prepare(), TAG, "start");
+    }
+    esp_netif_set_route_prio(s.netif, s.cfg.route_prio);
+    atomic_store(&s.running, true);  // the BLE host may be ready before start_ble() returns
+    esp_err_t err = start_ble();
+    if (err != ESP_OK) {
+        atomic_store(&s.running, false);
+    }
+    return err;
+}
+
+static esp_err_t stop(void)
+{
+    ESP_RETURN_ON_FALSE(atomic_load(&s.running), ESP_ERR_INVALID_STATE, TAG, "not running");
+    // NimBLE cannot stop a host that is still coming up.
+    for (int ms = 0; !ble_hs_synced(); ms += 10) {
+        ESP_RETURN_ON_FALSE(ms < HOST_WAIT_MS, ESP_ERR_TIMEOUT, TAG, "BLE is not ready, cannot stop it");
+        vTaskDelay(pdMS_TO_TICKS(10) + 1);
+    }
+    atomic_store(&s.running, false);  // no advertising from here on
+    int rc = nimble_port_stop();      // disconnects the phone and ends the host task
+    if (rc != 0) {
+        ESP_LOGE(TAG, "cannot stop BLE, rc=%d", rc);
+        atomic_store(&s.running, true);
+        return ESP_FAIL;
+    }
+    atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+    atomic_store(&s.secure, false);
+    atomic_store(&s.interval, 0);
+    atomic_store(&s.latency, 0);
+    // The host task is gone, so this task may write to the queue now. The worker must
+    // have left BLE before its memory is freed.
+    const uint8_t item = ITEM_STOPPED;
+    while (xMessageBufferSend(s.rx, &item, sizeof(item), 0) != sizeof(item)) {
+        xTaskNotifyGive(s.worker);
+        vTaskDelay(1);
+    }
+    xTaskNotifyGive(s.worker);
+    xSemaphoreTake(s.parked, portMAX_DELAY);
+    if (s.can_forget) {
+        ble_npl_event_deinit(&s.forget);
+        s.can_forget = false;
+    }
+    ESP_RETURN_ON_ERROR(nimble_port_deinit(), TAG, "BLE");
+    ESP_LOGI(TAG, "stopped, Bluetooth is free");
+    return ESP_OK;
 }
 
 static void forget_on_host(struct ble_npl_event *ev)
@@ -650,15 +729,39 @@ static void forget_on_host(struct ble_npl_event *ev)
     ESP_LOGI(TAG, "phone forgotten, ready to pair");
 }
 
+static esp_err_t forget(void)
+{
+    ESP_RETURN_ON_FALSE(SECURE && atomic_load(&s.running) && ble_hs_synced(), ESP_ERR_INVALID_STATE, TAG, "not running");
+    if (!s.can_forget) {
+        ble_npl_event_init(&s.forget, forget_on_host, NULL);
+        s.can_forget = true;
+    }
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s.forget);  // the BLE host owns the key store
+    return ESP_OK;
+}
+
+esp_err_t pocketnic_start(const pocketnic_config_t *config)
+{
+    ESP_RETURN_ON_FALSE(!atomic_flag_test_and_set(&busy), ESP_ERR_INVALID_STATE, TAG, "busy");
+    esp_err_t err = start(config);
+    atomic_flag_clear(&busy);
+    return err;
+}
+
+esp_err_t pocketnic_stop(void)
+{
+    ESP_RETURN_ON_FALSE(!atomic_flag_test_and_set(&busy), ESP_ERR_INVALID_STATE, TAG, "busy");
+    esp_err_t err = stop();
+    atomic_flag_clear(&busy);
+    return err;
+}
+
 esp_err_t pocketnic_forget_phone(void)
 {
-    static struct ble_npl_event ev;
-    ESP_RETURN_ON_FALSE(SECURE && s.worker && ble_hs_synced(), ESP_ERR_INVALID_STATE, TAG, "not running");
-    if (!ble_npl_event_get_arg(&ev)) {
-        ble_npl_event_init(&ev, forget_on_host, &ev);
-    }
-    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &ev);  // the BLE host owns the key store
-    return ESP_OK;
+    ESP_RETURN_ON_FALSE(!atomic_flag_test_and_set(&busy), ESP_ERR_INVALID_STATE, TAG, "busy");
+    esp_err_t err = forget();
+    atomic_flag_clear(&busy);
+    return err;
 }
 
 esp_netif_t *pocketnic_netif(void) { return s.netif; }

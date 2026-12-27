@@ -4,7 +4,7 @@
 
 Build a pocket pet that gets messages on the bus, or a keychain that shows when your train leaves. At home it uses Wi-Fi. Outside, it goes online through your iPhone by itself: you don't unlock the phone or switch anything on. No SIM card, no hotspot, no server in between.
 
-**New for ESP32.** Chips like the ESP32-S3 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. Other projects stop halfway: you write the phone app yourself, or rewrite your requests for their library. PocketNIC is the whole thing, a driver for the board and an app for the iPhone. It is the first to put these chips online through an iPhone, locked in your pocket, with the code you already have.
+**New for ESP32.** Chips like the ESP32-S3, C5 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. Other projects stop halfway: you write the phone app yourself, or rewrite your requests for their library. PocketNIC is the whole thing, a driver for the board and an app for the iPhone. It is the first to put these chips online through an iPhone, locked in your pocket, with the code you already have.
 
 ```text
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
@@ -33,7 +33,7 @@ The Bluetooth connection is encrypted as well:
 
 ## Add it to your project
 
-You need ESP-IDF 6.0 and an ESP32-S3 or ESP32-C6. PSRAM is not needed.
+You need ESP-IDF 6.0 and an ESP32-S3, C5 or C6. PSRAM is not needed.
 
 1. In `main/idf_component.yml`:
 
@@ -119,7 +119,7 @@ CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y
 
 **Coming home.** ESP-IDF does not look for a lost Wi-Fi network by itself; your code calls `esp_wifi_connect()` again. Do that with growing pauses, or the radio never rests while the device is away. [`wifi.c`](firmware/examples/client_suite/main/wifi.c) in the example is ready to copy:
 
-| Without Wi-Fi for | Looks for it every |
+| Without Wi-Fi for | Pause between searches |
 |---|---|
 | up to 1 minute | 10 seconds |
 | up to 10 minutes | 1 minute |
@@ -147,7 +147,7 @@ idf.py set-target esp32s3
 idf.py build flash monitor
 ```
 
-It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE` for others. Type a command in the monitor:
+For an ESP32-C5, use `set-target esp32c5`. The S3 settings are for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE` for others. Type a command in the monitor:
 
 | Command | What it does |
 |---|---|
@@ -160,6 +160,7 @@ It is set up for a board with 16 MB of flash; change `CONFIG_ESPTOOLPY_FLASHSIZE
 | `listen mqtts://broker.emqx.io:8883 15` | waits for an MQTT message from someone else |
 | `away 20` | restarts with the radio off for 20 seconds |
 | `route api.github.com 443 30` | leaves Wi-Fi when it cannot reach this server |
+| `stop`, `start` | switches PocketNIC and Bluetooth off and on |
 | `forget` | forgets the paired phone |
 
 ## See errors without a cable
@@ -187,6 +188,18 @@ pocketnic_report(true, "Downloaded file is damaged: wrong checksum");
 - Only the paired phone gets them, over the encrypted connection.
 - Request reports contain the server name, never the path, because a path can hold secrets. In your own reports, leave out passwords, tokens and personal data.
 - ESP-IDF does not always tell why a certificate was rejected. The report then lists the possible reasons.
+
+## Use Bluetooth for something else
+
+PocketNIC needs Bluetooth for itself while it runs. Stop it when your device wants to talk to a sensor, a keyboard or another gadget, and start it again afterwards:
+
+```c
+pocketnic_stop();   // Bluetooth is yours now
+// ... your own Bluetooth code, including its shutdown ...
+pocketnic_start(&cfg);
+```
+
+The phone stays paired and reconnects by itself. Connections through the phone end when you stop, Wi-Fi keeps working. `stop` also saves energy when the device needs no internet for a while.
 
 ## Change the phone
 
