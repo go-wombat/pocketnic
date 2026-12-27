@@ -1,19 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Opens a web page through a paired iPhone every 10 seconds.
-#include <time.h>
-
+// Hold BOOT for 5 seconds to forget the phone and pair again.
+#include "driver/gpio.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "pocketnic_http.h"
 
+// BOOT, low while pressed.
+#if CONFIG_IDF_TARGET_ESP32C5
+#define BUTTON GPIO_NUM_28
+#elif CONFIG_IDF_TARGET_ESP32C6
+#define BUTTON GPIO_NUM_9
+#else
+#define BUTTON GPIO_NUM_0
+#endif
+
 static const char *TAG = "example";
+
+// The device stays with its first phone until someone holding it presses this.
+static void check_button(void *arg)
+{
+    static int held;
+    held = gpio_get_level(BUTTON) ? 0 : held + 1;
+    if (held == 50) {  // once per press
+        ESP_LOGI(TAG, "forget the phone: %s", esp_err_to_name(pocketnic_forget_phone()));
+    }
+}
+
+static void start_button(void)
+{
+    gpio_config_t pin = {.pin_bit_mask = 1ULL << BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    ESP_ERROR_CHECK(gpio_config(&pin));
+    esp_timer_create_args_t args = {.callback = check_button, .name = "button"};
+    esp_timer_handle_t timer;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 100 * 1000));
+}
 
 // Certificates are checked against the real date.
 static bool clock_is_set(void)
@@ -46,6 +76,7 @@ void app_main(void)
 
     pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
+    start_button();
 
     while (true) {
         pocketnic_status_t status;

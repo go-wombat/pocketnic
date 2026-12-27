@@ -26,5 +26,6 @@ CONFIG_BT_NIMBLE_SM_LEGACY=n
 CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y
 ```
 
+- **Change the phone:** the device stays with the first phone that pairs with it. Give it a button that calls `pocketnic_forget_phone()`, as the examples do. Without one, only erasing the flash helps.
 - **Examples:** `examples/https_request` for ESP-IDF, `examples/Basic` for Arduino.
 - **Everything else**, such as Wi-Fi and phone together, open connections, privacy and limits: [the project's page](https://github.com/go-wombat/pocketnic#readme).

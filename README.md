@@ -211,9 +211,9 @@ The phone stays paired and reconnects by itself. Connections through the phone e
 
 ## Change the phone
 
-The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while the example is running, or use the `forget` command.
+The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while one of the examples is running.
 
-In your own firmware, call `pocketnic_forget_phone()`. Offer it only to someone holding the device, for example through a button.
+In your own firmware, call `pocketnic_forget_phone()`. Every device needs this, for example as a button: without it, a device removed from the app cannot be added again until its flash is erased. Offer it only to someone holding the device.
 
 ## Speed
 

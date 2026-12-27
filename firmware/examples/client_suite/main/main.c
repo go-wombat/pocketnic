@@ -43,7 +43,14 @@
 #include "soc/soc.h"
 #endif
 
-#define BUTTON GPIO_NUM_0  // BOOT, low while pressed
+// BOOT, low while pressed.
+#if CONFIG_IDF_TARGET_ESP32C5
+#define BUTTON GPIO_NUM_28
+#elif CONFIG_IDF_TARGET_ESP32C6
+#define BUTTON GPIO_NUM_9
+#else
+#define BUTTON GPIO_NUM_0
+#endif
 #define BUTTON_POLL_MS 100
 #define BUTTON_HOLD_MS 5000
 
