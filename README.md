@@ -2,7 +2,26 @@
 
 ![Your ESP32 gadget stays online when you leave home. No Wi-Fi around? It uses the iPhone in your pocket.](docs/banner.png)
 
-Build a pocket pet that gets messages on the bus, or a keychain that shows when your train leaves. At home it uses Wi-Fi. Outside, it goes online through your iPhone by itself: you don't unlock the phone or switch anything on. No SIM card, no hotspot, no server in between.
+**Wi-Fi stays home. Your gadget doesn't.**
+
+PocketNIC puts your ESP32 online through the iPhone in your pocket. In the car, on the train, up a mountain: if your phone is online, so is your gadget. Your HTTPS, WebSocket and MQTT code stays as it is, and at home the gadget can keep using Wi-Fi.
+
+1. [Add PocketNIC](#add-it-to-your-project) to your ESP32 project.
+2. Pair it with the iPhone app once.
+3. Put the phone in your pocket and go.
+
+**[pocketnic.dev](https://pocketnic.dev)**: see how it works, and get an email when the app is out.
+
+## Why not just use the hotspot?
+
+| Where | With Wi-Fi | With PocketNIC |
+|---|---|---|
+| In the car | Wireless CarPlay takes the iPhone's Wi-Fi, so the hotspot has to go | Runs over Bluetooth and leaves CarPlay alone |
+| In your pocket | Lock the iPhone, and its hotspot soon hides | Works with the phone locked |
+| In a hotel or on a train | The Wi-Fi wants a tap on "I agree" | Goes through your phone, nothing to accept |
+| At a friend's place | New Wi-Fi, new password | Pairs once, never asks for a password |
+
+No SIM card and no server of ours in between.
 
 **New for ESP32.** Chips like the ESP32-S3, C5 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. Other projects stop halfway: you write the phone app yourself, or rewrite your requests for their library. PocketNIC is the whole thing, a driver for the board and an app for the iPhone. It is the first to put these chips online through an iPhone, locked in your pocket, with the code you already have.
 
@@ -15,7 +34,7 @@ your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ## What works
 
 - HTTPS, secure WebSocket (WSS), MQTT over TLS, and SNTP
-- a whole night online: 102 of 102 requests in 9.6 hours, connection never lost
+- stays online all night
 - a locked phone: requests go through even after 15 minutes of silence
 - reconnecting by itself after the board restarts
 - one owner: the board pairs with one phone and refuses others
@@ -103,6 +122,29 @@ When the phone is locked and there is no traffic for about 10 seconds, iOS pause
 
   This costs battery on both sides.
 - **If a delay is fine**, connect, ask for news and disconnect. That needs the least energy.
+
+## Save battery
+
+While there is no traffic, the board answers the phone about once a second. It can sleep in between: on the ESP32-S3 it was asleep for 92% of the quiet time. Sleep is off by default. To switch it on:
+
+1. Copy the lines of [`sdkconfig.sleep`](firmware/examples/client_suite/sdkconfig.sleep) into your `sdkconfig.defaults`, then delete `sdkconfig` so that they are used. This also drops settings you made only in `menuconfig`, so note those first.
+2. Allow light sleep in your code, before `pocketnic_start()`:
+
+   ```c
+   #include "esp_pm.h"  // needs esp_pm in your REQUIRES
+
+   esp_pm_config_t pm = {
+       .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+       .min_freq_mhz = CONFIG_XTAL_FREQ,
+       .light_sleep_enable = true,
+   };
+   ESP_ERROR_CHECK(esp_pm_configure(&pm));
+   ```
+
+- Sleep with a phone connected is tested on the ESP32-S3.
+- A board with a 32 kHz crystal sleeps deeper. Choose that crystal as the Bluetooth clock instead of the main one.
+- The USB port can disappear while the board sleeps. Reset the board to get it back.
+- If your device has nothing to do for longer, call `pocketnic_stop()` and use deep sleep. After waking up, it is back online in about a second.
 
 ## Use Wi-Fi and the phone together
 
@@ -233,6 +275,10 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 - Servers on the phone's local network cannot be reached.
 - If the Bluetooth connection drops, open connections close. Your code has to connect again.
 - A locked phone loses open connections after about 10 quiet seconds, see [above](#keep-a-connection-open).
+
+## Do you make hardware?
+
+We're happy to team up with makers of wearables and other devices, from the first prototype to the product in the shop. [Let's talk](https://pocketnic.dev/#partners).
 
 ## In this repository
 
