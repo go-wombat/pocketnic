@@ -48,7 +48,7 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config);
 // paired and comes back by itself after the next pocketnic_start().
 // The phone's key is kept apart from other Bluetooth keys, and what your code had set
 // in ble_hs_cfg is put back. Call this before deep sleep too: the phone then finds the
-// board again much sooner than after a silent disappearance.
+// board again a little sooner. If it is not there 5 seconds after a start, it is away.
 // The interface and about 25 KB of memory stay, everything else is freed. Shut your own
 // Bluetooth code down before you start again. Takes up to a few seconds; do not call it
 // from a Bluetooth callback.

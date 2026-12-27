@@ -6,7 +6,9 @@
 //   get URL       one HTTPS request
 //   wifi SSID<TAB>PASSWORD | wifi off | scan
 //   sleep S N 0|1 N deep sleeps of S seconds, 1: with pocketnic_stop() before
+//   slept         the results. Leave the port closed meanwhile: opening it can restart the board
 #include <BLEDevice.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
@@ -133,10 +135,12 @@ static void afterSleep() {
   }
   sleepsDone++;
   if (--sleepsLeft > 0) nap();
-  delay(4000);  // the serial port comes back
-  Serial.printf("SLEEP,stop=%d,seconds=%d", sleepStops, sleepSeconds);
-  for (int i = 0; i < sleepsDone && i < MOST; i++) Serial.printf(",%ld/%ld", (long)upMs[i], (long)getMs[i]);
-  Serial.println();
+  String result = "SLEEP,stop=" + String(sleepStops) + ",seconds=" + String(sleepSeconds);
+  for (int i = 0; i < sleepsDone && i < MOST; i++) result += "," + String(upMs[i]) + "/" + String(getMs[i]);
+  Preferences p;
+  p.begin("test");
+  p.putString("slept", result);
+  p.end();
 }
 
 static void run(String line) {
@@ -147,6 +151,12 @@ static void run(String line) {
   else if (line == "status") status();
   else if (line == "reset") ESP.restart();
   else if (line == "store") store();
+  else if (line == "slept") {
+    Preferences p;
+    p.begin("test");
+    Serial.println(p.getString("slept"));
+    p.end();
+  }
   else if (line == "fill") other(true);
   else if (line.startsWith("other")) {
     int n = max(1L, rest.toInt()), good = 0;
