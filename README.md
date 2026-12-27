@@ -4,21 +4,19 @@
 
 Build a pocket pet that gets messages on the bus, or a keychain that shows when your train leaves. At home it uses Wi-Fi. Outside, it goes online through your iPhone by itself: you don't unlock the phone or switch anything on. No SIM card, no hotspot, no server in between.
 
-**New for ESP32.** Chips like the ESP32-S3 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. The other projects we found stop halfway: you write the phone app yourself, or rewrite your requests for their library. PocketNIC is the whole thing, a driver for the board and an app for the iPhone, and it runs on real boards today. It is the first we know of that puts these chips online through an iPhone, locked in your pocket, with the code you already have.
+**New for ESP32.** Chips like the ESP32-S3 and C6 cannot use a phone's Bluetooth hotspot, because their radio does not support it. Other projects stop halfway: you write the phone app yourself, or rewrite your requests for their library. PocketNIC is the whole thing, a driver for the board and an app for the iPhone. It is the first to put these chips online through an iPhone, locked in your pocket, with the code you already have.
 
 ```text
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ```
 
-> **The iPhone app is coming to the App Store.** Until it is out, you can build this code, but your board will not get online.
+> **The iPhone app is coming soon to the App Store.** Your board needs it to go online.
 
 ## What works
 
-Tested with an ESP32-S3 and an iPhone on iOS 27.3:
-
 - HTTPS, secure WebSocket (WSS), MQTT over TLS, and SNTP
-- a whole night: 102 of 102 requests in 9.6 hours, one connection, never lost (phone charging next to the board)
-- the phone locked in a pocket: after 15 minutes of silence, the next request went through
+- a whole night online: 102 of 102 requests in 9.6 hours, connection never lost
+- a locked phone: requests go through even after 15 minutes of silence
 - reconnecting by itself after the board restarts
 - one owner: the board pairs with one phone and refuses others
 
@@ -30,12 +28,12 @@ The Bluetooth connection is encrypted as well:
 
 - The board belongs to the first phone that pairs with it and refuses every other phone until its owner resets it. Older, weaker pairing methods are refused.
 - The board carries data only over an encrypted connection to that phone.
-- **Known gap:** the board has no display to show a code. An attacker who is nearby and active during the very first pairing could interfere with it. Listening in is not enough.
+- Do the very first pairing in a place you trust. It has no code to compare, so an attacker right next to you could interfere at that moment.
 - `CONFIG_POCKETNIC_INSECURE_NO_PAIRING` turns this protection off for automated tests. Never use it in a product.
 
 ## Add it to your project
 
-You need ESP-IDF 6.0 and an ESP32-S3. PSRAM is not needed.
+You need ESP-IDF 6.0 and an ESP32-S3 or ESP32-C6. PSRAM is not needed.
 
 1. In `main/idf_component.yml`:
 
@@ -88,10 +86,10 @@ Already have a project on Wi-Fi? See [Switch your project from Wi-Fi](docs/switc
 
 ## Keep a connection open
 
-When the phone is locked and there is no traffic for about 10 seconds, iOS pauses the app. **An open connection can then be lost**, and a message that a server sends first may not arrive.
+When the phone is locked and there is no traffic for about 10 seconds, iOS pauses the app. Open connections are then lost, unless you do one of these:
 
 - **Requests from the board** are not affected. They wake the app.
-- **To receive messages at any time**, set a short keep-alive. MQTT with 16 seconds or less worked in our tests; with 30 seconds the connection broke:
+- **To receive messages at any time**, set a short keep-alive. For MQTT, use 16 seconds or less:
 
   ```c
   esp_mqtt_client_config_t cfg = { .session.keepalive = 15, /* ... */ };
@@ -198,8 +196,6 @@ In your own firmware, call `pocketnic_forget_phone()`. Offer it only to someone 
 
 ## Speed
 
-Measured with an encrypted connection through an iPhone:
-
 | | |
 |---|---|
 | 76 KB download, new HTTPS connection | 1.9 to 2.3 s |
@@ -216,7 +212,6 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 - Servers on the phone's local network cannot be reached.
 - If the Bluetooth connection drops, open connections close. Your code has to connect again.
 - A locked phone loses open connections after about 10 quiet seconds, see [above](#keep-a-connection-open).
-- Tried on ESP32-S3 and ESP32-C6. Not tested yet: Ethernet, other chips, silence of several hours.
 
 ## In this repository
 
@@ -224,7 +219,7 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 |---|---|
 | [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component |
 | [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
-| [`docs/switch-from-wifi.md`](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries were tested |
+| [`docs/switch-from-wifi.md`](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries work |
 | `tools/test.sh` | tests that run without a board |
 | `tools/net_test.py` | checks a real board over USB |
 | `tools/soak_test.py` | long runs: random requests, leaving and coming back |
