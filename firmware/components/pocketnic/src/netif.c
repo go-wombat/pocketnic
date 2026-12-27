@@ -115,33 +115,39 @@ static esp_err_t driver_transmit(void *h, void *buffer, size_t len)
 
 // ---- Worker side ---------------------------------------------------------------
 
-// Without CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF all interfaces share one DNS
-// server, and the phone's is of no use once the phone is gone.
-static void set_dns(const uint8_t *ip)
+#if CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
+static void set_dns(uint32_t ip)
 {
-    esp_netif_dns_info_t dns = {.ip.type = ESP_IPADDR_TYPE_V4};
-    memcpy(&dns.ip.u_addr.ip4.addr, ip, 4);
-#if !CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
-    esp_netif_get_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &s.others_dns);
-#endif
+    esp_netif_dns_info_t dns = {.ip = {.type = ESP_IPADDR_TYPE_V4, .u_addr.ip4.addr = ip}};
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &dns));
-    atomic_store(&s.dns_ip, dns.ip.u_addr.ip4.addr);
 }
 
-static void unset_dns(void)
+bool pnic_netif_follow_dns(void) { return false; }  // ESP-NETIF does it
+#else
+// All interfaces share one DNS server here, as in the Arduino core, and the phone's
+// answers only through the phone. Others change it at any time: Arduino's WiFi.begin()
+// clears it on every attempt, even if no network is found.
+bool pnic_netif_follow_dns(void)
 {
-    uint32_t ours = atomic_exchange(&s.dns_ip, 0);
-#if !CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
+    uint32_t ours = atomic_load(&s.dns_ip);
     esp_netif_dns_info_t now = {0};
-    uint32_t before = s.others_dns.ip.type == ESP_IPADDR_TYPE_V4 ? s.others_dns.ip.u_addr.ip4.addr : 0;
-    if (before && before != ours && esp_netif_get_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &now) == ESP_OK &&
-        now.ip.type == ESP_IPADDR_TYPE_V4 && now.ip.u_addr.ip4.addr == ours) {
+    if (!ours || esp_netif_get_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &now) != ESP_OK) {
+        return false;
+    }
+    bool is_ours = now.ip.type == ESP_IPADDR_TYPE_V4 && now.ip.u_addr.ip4.addr == ours;
+    bool in_use = s.up && esp_netif_get_default_netif() == s.netif;
+    if (in_use && !is_ours) {
+        if (now.ip.type != ESP_IPADDR_TYPE_V4 || now.ip.u_addr.ip4.addr) {
+            s.others_dns = now;
+        }
+        now = (esp_netif_dns_info_t){.ip = {.type = ESP_IPADDR_TYPE_V4, .u_addr.ip4.addr = ours}};
+        esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &now);
+    } else if (!in_use && is_ours) {
         esp_netif_set_dns_info(s.netif, ESP_NETIF_DNS_MAIN, &s.others_dns);
     }
-#else
-    (void)ours;
-#endif
+    return s.up;
 }
+#endif
 
 void pnic_netif_up(const pnic_config_t *c)
 {
@@ -156,8 +162,15 @@ void pnic_netif_up(const pnic_config_t *c)
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_ip_info(s.netif, &ip));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_mtu(s.netif, c->ip_mtu));
     esp_netif_action_connected(s.netif, NULL, 0, NULL);
-    set_dns(c->dns_ip);
+    uint32_t dns;
+    memcpy(&dns, c->dns_ip, 4);
+    atomic_store(&s.dns_ip, dns);
     s.up = true;
+#if CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
+    set_dns(dns);
+#else
+    pnic_netif_follow_dns();
+#endif
     esp_event_post(POCKETNIC_EVENT, POCKETNIC_EVENT_UP, NULL, 0, pdMS_TO_TICKS(100));
 }
 
@@ -170,7 +183,8 @@ void pnic_netif_down(void)
     atomic_store(&s.board_ip, 0);
     // Clears the address, which makes lwIP abort this interface's connections.
     esp_netif_action_disconnected(s.netif, NULL, 0, NULL);
-    unset_dns();
+    pnic_netif_follow_dns();
+    atomic_store(&s.dns_ip, 0);
     esp_event_post(POCKETNIC_EVENT, POCKETNIC_EVENT_DOWN, NULL, 0, pdMS_TO_TICKS(100));
 }
 

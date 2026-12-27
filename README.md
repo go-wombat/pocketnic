@@ -86,7 +86,7 @@ Set the clock with SNTP before your first TLS connection if you check certificat
 
 You need the ESP32 core 3.3 and an ESP32-S3 or C5. Copy the folder [`firmware/components/pocketnic`](firmware/components/pocketnic) into your Arduino `libraries` folder as `PocketNIC`, then open **File > Examples > PocketNIC > Basic**. Choose a partition scheme with at least 2 MB for the program, such as **Huge APP**.
 
-With Wi-Fi in the same sketch, one thing differs: the core has a single DNS server for all connections. PocketNIC sets the phone's when it goes online and puts the earlier one back when the phone leaves. If Wi-Fi comes and goes meanwhile, set it yourself; `pocketnic_get_status()` tells you the phone's address in `dns`.
+Wi-Fi in the same sketch works as usual. The core has a single DNS server for all connections, and `WiFi.begin()` clears it on every attempt. PocketNIC puts the right one back within a second.
 
 Already have a project on Wi-Fi? See [Switch your project from Wi-Fi](docs/switch-from-wifi.md).
 

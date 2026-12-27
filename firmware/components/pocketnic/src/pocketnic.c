@@ -183,12 +183,12 @@ static bool send_one(void)
 
 static void worker(void *arg)
 {
-    bool losses = false;
+    bool losses = false, follow_dns = false;
     while (true) {
         bool waiting = pnic_radio_connected() && !s.link.up;
         uint32_t quiet = s.link.up ? pnic_pace_wait(&s.pace, now_ms(), pnic_radio_is_slow()) : PACE_FOREVER;
         TickType_t wait = quiet == PACE_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(quiet) + 1;
-        if (waiting || losses) {
+        if (waiting || losses || follow_dns) {
             wait = MIN(wait, pdMS_TO_TICKS(1000));
         }
         ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1 : wait);
@@ -208,6 +208,7 @@ static void worker(void *arg)
         } while (more && !s.radio_busy);
         adjust_timing();
         losses = report_losses();
+        follow_dns = pnic_netif_follow_dns();
         // A packet may still be waiting while credit or the radio blocks us; the
         // next CREDIT or the retry timer brings us back here.
     }
