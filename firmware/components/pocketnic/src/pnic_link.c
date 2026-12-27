@@ -7,7 +7,7 @@
 enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5, T_REPORT = 6 };
 enum { F_FIRST = 0x02, F_LAST = 0x01 };
 enum { LEN_DATA = 2, LEN_HELLO = 23, LEN_HELLO_ACK = 8, LEN_CREDIT = 3, LEN_UPSTREAM = 2, LEN_CLOSE = 2, LEN_REPORT = 6 };
-enum { P_HELLO = 1, P_HELLO_ACK = 2, P_CREDIT = 4, P_UPSTREAM = 8, P_CLOSE = 16 };
+enum { P_HELLO_ACK = 1, P_CREDIT = 2, P_CLOSE = 4 };
 
 #define HEADER(type) ((uint8_t)(PNIC_VERSION << 6 | (type) << 2))
 
@@ -50,14 +50,12 @@ static void set_up(pnic_link_t *l)
     l->ops.state(l->ctx, true, &l->cfg, 0);
 }
 
-bool pnic_link_init(pnic_link_t *l, pnic_role_t role, const pnic_ops_t *ops, void *ctx,
-                    uint8_t *rx_buf, size_t rx_cap, uint8_t window)
+bool pnic_link_init(pnic_link_t *l, const pnic_ops_t *ops, void *ctx, uint8_t *rx_buf, size_t rx_cap, uint8_t window)
 {
     if (!rx_buf || rx_cap < PNIC_MTU_MIN || window < 2 || window > PNIC_WINDOW_MAX) {
         return false;
     }
     memset(l, 0, sizeof(*l));
-    l->role = role;
     l->ops = *ops;
     l->ctx = ctx;
     l->rx_buf = rx_buf;
@@ -67,15 +65,6 @@ bool pnic_link_init(pnic_link_t *l, pnic_role_t role, const pnic_ops_t *ops, voi
     return true;
 }
 
-void pnic_link_offer(pnic_link_t *l, const pnic_config_t *cfg)
-{
-    set_down(l, 0);
-    l->cfg = *cfg;
-    if (l->connected) {
-        l->pending = P_HELLO;
-    }
-}
-
 void pnic_link_set_pdu_max(pnic_link_t *l, uint16_t pdu_max) { l->pdu_max = pdu_max; }
 
 void pnic_link_connected(pnic_link_t *l, uint16_t pdu_max)
@@ -83,25 +72,12 @@ void pnic_link_connected(pnic_link_t *l, uint16_t pdu_max)
     set_down(l, 0);
     l->connected = true;
     l->pdu_max = pdu_max;
-    if (l->role == PNIC_GATEWAY) {
-        l->pending = P_HELLO;
-    }
 }
 
 void pnic_link_disconnected(pnic_link_t *l)
 {
     l->connected = false;
     set_down(l, 0);
-}
-
-void pnic_link_set_upstream(pnic_link_t *l, bool upstream)
-{
-    if (l->role == PNIC_GATEWAY && l->cfg.upstream != upstream) {
-        l->cfg.upstream = upstream;
-        if (l->up) {
-            l->pending |= P_UPSTREAM;
-        }
-    }
 }
 
 void pnic_link_close(pnic_link_t *l, pnic_close_t reason)
@@ -204,7 +180,7 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len)
     if (pdu[0] >> 6 != PNIC_VERSION) {
         l->stats.rx_bad_pdus++;
         // A CLOSE is never answered with a CLOSE, so two versions cannot loop.
-        if (type == T_HELLO && l->role == PNIC_BOARD) {
+        if (type == T_HELLO) {
             fault(l, PNIC_CLOSE_VERSION);
         }
         return;
@@ -213,21 +189,8 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len)
         if (l->up) {
             receive_data(l, pdu, len);
         }
-    } else if (type == T_HELLO && len == LEN_HELLO && l->role == PNIC_BOARD) {
+    } else if (type == T_HELLO && len == LEN_HELLO) {
         receive_hello(l, pdu);
-    } else if (type == T_HELLO_ACK && len == LEN_HELLO_ACK && l->role == PNIC_GATEWAY) {
-        uint16_t mtu = get16(pdu + 5);
-        if (l->up || l->pending & P_HELLO || get32(pdu + 1) != l->cfg.session) {
-            return;  // answer to an earlier session
-        }
-        if (mtu < PNIC_MTU_MIN || mtu > l->cfg.ip_mtu || !pdu[7] || pdu[7] > PNIC_WINDOW_MAX) {
-            l->stats.rx_bad_pdus++;
-            fault(l, PNIC_CLOSE_PROTOCOL);
-            return;
-        }
-        l->cfg.ip_mtu = mtu;
-        l->tx_limit = pdu[7];
-        set_up(l);
     } else if (type == T_CREDIT && len == LEN_CREDIT) {
         if (l->up) {
             // Absolute limit, so a lost or repeated CREDIT does no lasting harm.
@@ -238,14 +201,10 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len)
                 l->stats.rx_bad_pdus++;
             }
         }
-    } else if (type == T_UPSTREAM && len == LEN_UPSTREAM && l->role == PNIC_BOARD) {
+    } else if (type == T_UPSTREAM && len == LEN_UPSTREAM) {
         if (l->up && l->cfg.upstream != (pdu[1] & 1)) {
             l->cfg.upstream = pdu[1] & 1;
             l->ops.state(l->ctx, true, &l->cfg, 0);
-        }
-    } else if (type == T_REPORT && len > LEN_REPORT && l->role == PNIC_GATEWAY) {
-        if (l->up && l->ops.report) {
-            l->ops.report(l->ctx, pdu[1] & 1, get32(pdu + 2), (const char *)pdu + LEN_REPORT, len - LEN_REPORT);
         }
     } else if (type == T_CLOSE && len == LEN_CLOSE) {
         set_down(l, pdu[1] ? pdu[1] : PNIC_CLOSE_PROTOCOL);
@@ -278,7 +237,7 @@ static bool send_pdu(pnic_link_t *l, const uint8_t *pdu, size_t len)
 
 bool pnic_link_report(pnic_link_t *l, bool problem, uint32_t age_ms, const char *text, size_t len)
 {
-    if (l->role != PNIC_BOARD || !l->up || l->pending || l->pdu_max < PNIC_ATT_MIN || !len) {
+    if (!l->up || l->pending || l->pdu_max < PNIC_ATT_MIN || !len) {
         return false;
     }
     uint8_t b[LEN_REPORT + PNIC_REPORT_MAX];
@@ -293,24 +252,11 @@ bool pnic_link_report(pnic_link_t *l, bool problem, uint32_t age_ms, const char 
 
 static bool send_control(pnic_link_t *l)
 {
-    uint8_t b[LEN_HELLO] = {0};
+    uint8_t b[LEN_HELLO_ACK];
     while (l->pending) {
         uint8_t bit = l->pending & (uint8_t)-l->pending;
         size_t len = 0;
         switch (bit) {
-        case P_HELLO:
-            b[0] = HEADER(T_HELLO);
-            put32(b + 1, l->cfg.session);
-            put16(b + 5, l->cfg.ip_mtu);
-            b[7] = l->window;
-            b[8] = l->cfg.prefix;
-            b[9] = l->cfg.upstream;
-            memcpy(b + 10, l->cfg.board_ip, 4);
-            memcpy(b + 14, l->cfg.gateway_ip, 4);
-            memcpy(b + 18, l->cfg.dns_ip, 4);
-            b[22] = 0;
-            len = LEN_HELLO;
-            break;
         case P_HELLO_ACK:
             b[0] = HEADER(T_HELLO_ACK);
             put32(b + 1, l->cfg.session);
@@ -322,11 +268,6 @@ static bool send_control(pnic_link_t *l)
             b[0] = HEADER(T_CREDIT);
             put16(b + 1, (uint16_t)(l->rx_index + l->window));
             len = LEN_CREDIT;
-            break;
-        case P_UPSTREAM:
-            b[0] = HEADER(T_UPSTREAM);
-            b[1] = l->cfg.upstream;
-            len = LEN_UPSTREAM;
             break;
         default:
             b[0] = HEADER(T_CLOSE);

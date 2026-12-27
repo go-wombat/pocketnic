@@ -8,7 +8,7 @@ PocketNIC adds a normal network interface to ESP-IDF. Your existing code (`esp_h
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ```
 
-> **Early development. Do not use it in a product yet.** The phone side is a separate iPhone app, coming soon. Until then you can build this code, but the board will not get online unless you write your own phone side from the [protocol description](docs/link-protocol.md).
+> **Early development. Do not use it in a product yet.** The phone side is a separate iPhone app, coming soon. Until then you can build this code, but the board will not get online.
 
 ## What works
 
@@ -23,7 +23,12 @@ Tested with an ESP32-S3 and an iPhone on iOS 27.3:
 
 HTTPS, WSS and MQTT over TLS are encrypted between your board and the server. The phone passes the data on but cannot read it. It can see which servers the board talks to, and it can read anything you send without TLS.
 
-The Bluetooth connection is encrypted as well. One known gap: an attacker who is nearby and active during the very first pairing could interfere with it. See [Security](docs/link-protocol.md#security).
+The Bluetooth connection is encrypted as well:
+
+- The board belongs to the first phone that pairs with it and refuses every other phone until its owner resets it. Older, weaker pairing methods are refused.
+- The board carries data only over an encrypted connection to that phone.
+- **Known gap:** the board has no display to show a code. An attacker who is nearby and active during the very first pairing could interfere with it. Listening in is not enough.
+- `CONFIG_POCKETNIC_INSECURE_NO_PAIRING` turns this protection off for automated tests. Never use it in a product.
 
 ## Add it to your project
 
@@ -111,7 +116,17 @@ Start Wi-Fi as usual. New connections use Wi-Fi while it is up and the phone oth
 CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y
 ```
 
-ESP-IDF does not notice Wi-Fi that is connected but has no internet. To leave such a network, name a server that your device needs anyway:
+**Coming home.** ESP-IDF does not look for a lost Wi-Fi network by itself; your code calls `esp_wifi_connect()` again. Do that with growing pauses, or the radio never rests while the device is away. [`wifi.c`](firmware/examples/client_suite/main/wifi.c) in the example is ready to copy:
+
+| Without Wi-Fi for | Looks for it every |
+|---|---|
+| up to 1 minute | 10 seconds |
+| up to 10 minutes | 1 minute |
+| longer | 5 minutes |
+
+So a device that comes home is back on Wi-Fi within about 5 minutes, and uses the phone until then.
+
+**Wi-Fi without internet.** ESP-IDF does not notice Wi-Fi that is connected but has no internet. To leave such a network, name a server that your device needs anyway:
 
 ```c
 #include "pocketnic_route.h"
@@ -206,13 +221,14 @@ Most of a small request is the TLS setup, so keep a connection open if you send 
 |---|---|
 | [`firmware/components/pocketnic`](firmware/components/pocketnic) | the ESP-IDF component |
 | [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
-| [`docs/link-protocol.md`](docs/link-protocol.md) | the protocol between board and phone |
 | [`docs/switch-from-wifi.md`](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries were tested |
-| `tools/test.sh` | protocol tests that run without a board |
+| `tools/test.sh` | tests that run without a board |
 | `tools/net_test.py` | checks a real board over USB |
 | `tools/soak_test.py` | long runs: random requests, leaving and coming back |
 | `tools/test_ap` | turns a second board into Wi-Fi without internet |
 
 ## License
 
-[Apache-2.0](LICENSE)
+The code in this repository: [Apache-2.0](LICENSE). The iPhone app is a separate product and is not open source.
+
+PocketNIC is a name of Go Wombat OÜ. The licence does not cover the name or the logo. You may say that your device works with PocketNIC, but do not use the name or the logo for your own app or product.

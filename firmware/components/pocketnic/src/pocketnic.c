@@ -630,7 +630,7 @@ esp_err_t pocketnic_start(const pocketnic_config_t *config)
     s.rx = xMessageBufferCreate(RX_QUEUE);
     s.tx = xMessageBufferCreate(TX_QUEUE);
     ESP_RETURN_ON_FALSE(s.rx && s.tx, ESP_ERR_NO_MEM, TAG, "no memory for queues");
-    pnic_link_init(&s.link, PNIC_BOARD, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
+    pnic_link_init(&s.link, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
     ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
                         "cannot create the task");
     ESP_RETURN_ON_FALSE(report_init(s.worker), ESP_ERR_NO_MEM, TAG, "no memory for reports");
