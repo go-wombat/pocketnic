@@ -13,12 +13,17 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "pocketnic_http.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "esp_hosted.h"
+#endif
 
 // BOOT, low while pressed.
 #if CONFIG_IDF_TARGET_ESP32C5
 #define BUTTON GPIO_NUM_28
 #elif CONFIG_IDF_TARGET_ESP32C6
 #define BUTTON GPIO_NUM_9
+#elif CONFIG_IDF_TARGET_ESP32P4
+#define BUTTON GPIO_NUM_35
 #else
 #define BUTTON GPIO_NUM_0
 #endif
@@ -68,12 +73,24 @@ static void open_page(void)
     esp_http_client_cleanup(client);
 }
 
+// ESP32-P4 borrows Bluetooth from the ESP32-C6 next to it.
+static void start_radio(void)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    ESP_ERROR_CHECK(esp_hosted_init());
+    ESP_ERROR_CHECK(esp_hosted_connect_to_slave());
+    ESP_ERROR_CHECK(esp_hosted_bt_controller_init());
+    ESP_ERROR_CHECK(esp_hosted_bt_controller_enable());
+#endif
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
+    start_radio();
     pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
     start_button();

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_check.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -26,6 +27,12 @@
 #define SECURE 1
 #if !CONFIG_BT_NIMBLE_SM_SC || !CONFIG_BT_NIMBLE_NVS_PERSIST
 #error "PocketNIC needs CONFIG_BT_NIMBLE_SM_SC=y and CONFIG_BT_NIMBLE_NVS_PERSIST=y"
+#endif
+// Our Kconfig sets this for these versions, except in a prebuilt ESP-IDF or an old sdkconfig.
+#if CONFIG_IDF_TARGET_ESP32P4 && !CONFIG_BT_NIMBLE_CRYPTO_STACK_MBEDTLS && \
+    (ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(5, 5, 5) || ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(6, 0, 2) || \
+     ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(6, 1, 0))
+#error "This ESP-IDF cannot pair on ESP32-P4: update it, or set CONFIG_BT_NIMBLE_CRYPTO_STACK_MBEDTLS=y"
 #endif
 #endif
 

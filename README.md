@@ -52,7 +52,7 @@ The Bluetooth connection is encrypted as well:
 
 ## Add it to your project
 
-You need ESP-IDF 6.0, or 5.5.5 and newer, and an ESP32-S3, C5 or C6. PSRAM is not needed.
+You need ESP-IDF 6.0, or 5.5.5 and newer, and an ESP32-S3, C5 or C6. PSRAM is not needed. For an ESP32-P4, see [below](#esp32-p4).
 
 1. In `main/idf_component.yml`:
 
@@ -100,6 +100,26 @@ You need ESP-IDF 6.0, or 5.5.5 and newer, and an ESP32-S3, C5 or C6. PSRAM is no
    ```
 
 Set the clock with SNTP before your first TLS connection if you check certificate dates. The [example](firmware/examples/client_suite/main/main.c) shows how.
+
+### ESP32-P4
+
+The ESP32-P4 has no radio of its own. On most boards an ESP32-C6 sits next to it, and PocketNIC uses the C6's Bluetooth through Espressif's [ESP-Hosted](https://github.com/espressif/esp-hosted-mcu). Tested on the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B with ESP-IDF 6.0.2.
+
+1. The C6 needs the ESP-Hosted firmware with Bluetooth, in the same version as in your project. We used 2.12.11.
+2. Copy [`sdkconfig.defaults.esp32p4`](firmware/components/pocketnic/examples/https_request/sdkconfig.defaults.esp32p4) into your project, and the two `espressif/` dependencies from the example's [`idf_component.yml`](firmware/components/pocketnic/examples/https_request/main/idf_component.yml).
+3. Start the C6's Bluetooth before PocketNIC:
+
+   ```c
+   #include "esp_hosted.h"
+
+   ESP_ERROR_CHECK(esp_hosted_init());
+   ESP_ERROR_CHECK(esp_hosted_connect_to_slave());
+   ESP_ERROR_CHECK(esp_hosted_bt_controller_init());
+   ESP_ERROR_CHECK(esp_hosted_bt_controller_enable());
+   ESP_ERROR_CHECK(pocketnic_start(&cfg));
+   ```
+
+**Use ESP-IDF 5.5.6, 6.0.3, 6.1.1 or newer if you can.** Versions 5.5.5, 6.0.2 and 6.1 have [a bug](https://github.com/espressif/esp-idf/issues/19002) that computes a wrong pairing key on the ESP32-P4, and the iPhone says "Cannot Add Accessory". On these versions PocketNIC turns on `CONFIG_BT_NIMBLE_CRYPTO_STACK_MBEDTLS`, which avoids it for all Bluetooth code in your project. The encryption stays the same.
 
 ### Arduino
 
