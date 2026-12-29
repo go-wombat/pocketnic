@@ -28,7 +28,7 @@ To keep Wi-Fi as well, only add the `+` lines. Also add the dependency and the s
 | waits for a Wi-Fi event before its first request | wait for `POCKETNIC_EVENT_UP` too |
 | calls `esp_wifi_sta_get_ap_info()` to see if it is online | ask `esp_netif_get_default_netif()` instead |
 | binds sockets to the Wi-Fi interface | remove that, or it never uses the phone |
-| keeps MQTT or a WebSocket open | use a [short keep-alive](../README.md#keep-a-connection-open) and let it reconnect |
+| keeps MQTT or a WebSocket open | use a [short keep-alive](driver.md#keep-a-connection-open) and let it reconnect |
 | repeats a failed write | make sure the server can recognise a repeat; an error does not mean that nothing arrived |
 | accepts connections, uses mDNS or talks to devices at home | this does not work through the phone |
 

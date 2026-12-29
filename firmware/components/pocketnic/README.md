@@ -2,7 +2,7 @@
 
 Your ESP32 goes online through the iPhone in your pocket when there is no Wi-Fi. It adds a network interface over Bluetooth LE, so your HTTPS, WebSocket and MQTT code stays as it is.
 
-You need the PocketNIC app on the iPhone, which is **coming soon to the App Store**, and an ESP32-S3, C5 or C6. An ESP32-P4 works too, with [a few more steps](https://github.com/go-wombat/pocketnic#esp32-p4).
+You need the PocketNIC app on the iPhone, which is **coming soon to the App Store**, and an ESP32-S3, C5 or C6. An ESP32-P4 works too, with [a few more steps](https://github.com/go-wombat/pocketnic/blob/main/docs/driver.md#esp32-p4).
 
 ```c
 #include "pocketnic.h"
