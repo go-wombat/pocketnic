@@ -33,6 +33,7 @@ your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 
 ## What works
 
+- live voice chat with AI, see [below](#voice-chat-with-ai)
 - HTTPS, secure WebSocket (WSS), MQTT over TLS, and SNTP
 - stays online all night
 - a locked phone: requests go through even after 15 minutes of silence
@@ -128,6 +129,19 @@ You need the ESP32 core 3.3 and an ESP32-S3 or C5. Copy the folder [`firmware/co
 Wi-Fi in the same sketch works as usual. The core has a single DNS server for all connections, and `WiFi.begin()` clears it on every attempt. PocketNIC puts the right one back within a second.
 
 Already have a project on Wi-Fi? See [Switch your project from Wi-Fi](docs/switch-from-wifi.md).
+
+## Voice chat with AI
+
+OpenAI's voice library for ESP32, [openai-live-esp32](https://github.com/openai/openai-live-esp32), works through PocketNIC. We tested it with a live conversation.
+
+1. Use [this copy](https://github.com/inlanger/openai-live-esp32/tree/fix/default-network-interface) of the library. The original supports only Wi-Fi until OpenAI accepts [our fix](https://github.com/openai/openai-live-esp32/pull/69).
+2. In `sdkconfig.defaults`, add the line below. Without it the board rejects OpenAI's certificate.
+
+   ```ini
+   CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+   ```
+
+3. Call `live_esp32_start()` after `POCKETNIC_EVENT_UP`.
 
 ## Keep a connection open
 
