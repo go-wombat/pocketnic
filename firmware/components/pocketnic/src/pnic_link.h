@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pnic_message.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -33,6 +35,7 @@ typedef struct {
     uint8_t board_ip[4], gateway_ip[4], dns_ip[4];
     uint8_t prefix;
     bool upstream;  // does the phone currently have a network?
+    bool messages;  // does the phone understand pnic_message.h?
 } pnic_config_t;
 
 typedef struct {
@@ -43,6 +46,8 @@ typedef struct {
     void (*packet)(void *ctx, const uint8_t *ip, size_t len);
     // Session became usable, changed or ended. `reason` is 0 or a pnic_close_t.
     void (*state)(void *ctx, bool up, const pnic_config_t *cfg, int reason);
+    // Delivers one complete message. Valid during the call only. May be NULL.
+    void (*message)(void *ctx, const uint8_t *data, size_t len);
 } pnic_ops_t;
 
 typedef struct {
@@ -65,6 +70,9 @@ typedef struct {
     uint16_t rx_index, rx_limit;  // data fragments seen; how many we have allowed
     uint8_t window, close_reason, pending;
     bool connected, up, rx_active;
+    // Give it a buffer with pnic_message_init() to receive. Send with
+    // pnic_message_start(), and pnic_message_retry() if there is no answer.
+    pnic_message_t message;
 } pnic_link_t;
 
 // `rx_buf` holds one packet being reassembled. `window` is the number of data

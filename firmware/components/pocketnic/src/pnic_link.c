@@ -4,7 +4,7 @@
 #include <string.h>
 
 // Header byte: version (2 bits) | type (4 bits) | first | last
-enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5, T_REPORT = 6 };
+enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5, T_REPORT = 6, T_NOTE = 9 };
 enum { F_FIRST = 0x02, F_LAST = 0x01 };
 enum { LEN_DATA = 2, LEN_HELLO = 23, LEN_HELLO_ACK = 8, LEN_CREDIT = 3, LEN_UPSTREAM = 2, LEN_CLOSE = 2, LEN_REPORT = 6 };
 enum { P_HELLO_ACK = 1, P_CREDIT = 2, P_CLOSE = 4 };
@@ -31,6 +31,7 @@ static void clear_session(pnic_link_t *l)
     l->rx_limit = l->window;
     l->rx_active = false;
     l->pending = 0;
+    pnic_message_reset(&l->message);
 }
 
 static void set_down(pnic_link_t *l, int reason)
@@ -151,12 +152,12 @@ static void receive_data(pnic_link_t *l, const uint8_t *pdu, size_t len)
 
 static void receive_hello(pnic_link_t *l, const uint8_t *p)
 {
-    pnic_config_t c = {.session = get32(p + 1), .ip_mtu = get16(p + 5), .prefix = p[8], .upstream = p[9] & 1};
+    pnic_config_t c = {.session = get32(p + 1), .ip_mtu = get16(p + 5), .prefix = p[8], .upstream = p[9] & 1,
+                       .messages = p[22] & 1};
     uint8_t credit = p[7];
     memcpy(c.board_ip, p + 10, 4);
     memcpy(c.gateway_ip, p + 14, 4);
     memcpy(c.dns_ip, p + 18, 4);
-    // p[22] is reserved.
     set_down(l, 0);
     if (c.ip_mtu < PNIC_MTU_MIN || c.prefix > 32 || !credit || credit > PNIC_WINDOW_MAX) {
         l->stats.rx_bad_pdus++;
@@ -206,6 +207,16 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len)
             l->cfg.upstream = pdu[1] & 1;
             l->ops.state(l->ctx, true, &l->cfg, 0);
         }
+    } else if (l->up && l->cfg.messages && pnic_message_owns(pdu, len)) {
+        size_t n = pnic_message_receive(&l->message, pdu, len);
+        if (n && l->ops.message) {
+            l->ops.message(l->ctx, l->message.rx, n);
+        }
+    } else if (type == T_NOTE && len > 1) {
+        // From a helper of the app that has no session of its own.
+        if (l->ops.message) {
+            l->ops.message(l->ctx, pdu + 1, len - 1);
+        }
     } else if (type == T_CLOSE && len == LEN_CLOSE) {
         set_down(l, pdu[1] ? pdu[1] : PNIC_CLOSE_PROTOCOL);
     } else {
@@ -250,6 +261,8 @@ bool pnic_link_report(pnic_link_t *l, bool problem, uint32_t age_ms, const char 
     return send_pdu(l, b, LEN_REPORT + n);
 }
 
+static bool send_message(void *l, const uint8_t *pdu, size_t len) { return send_pdu(l, pdu, len); }
+
 static bool send_control(pnic_link_t *l)
 {
     uint8_t b[LEN_HELLO_ACK];
@@ -291,6 +304,9 @@ static bool send_control(pnic_link_t *l)
 void pnic_link_poll(pnic_link_t *l)
 {
     if (!l->connected || l->pdu_max < PNIC_ATT_MIN || !send_control(l)) {
+        return;
+    }
+    if (l->up && l->cfg.messages && !pnic_message_poll(&l->message, l->pdu_max, send_message, l)) {
         return;
     }
     while (l->up && l->tx_pkt) {

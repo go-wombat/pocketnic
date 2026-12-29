@@ -25,3 +25,6 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240
 # While quiet, the board skips most calls of the phone. After data it then listens
 # at the next call at once instead of skipping again. Not available on every chip.
 CONFIG_BT_LE_CTRL_SLV_FAST_RX_CONN_DATA_EN=y
+# Wi-Fi and the phone each have their own DNS server.
+CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y

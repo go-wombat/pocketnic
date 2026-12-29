@@ -11,6 +11,7 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "pnic_link.h"
+#include "pocketnic_card.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,8 @@ typedef enum {
 typedef struct {
     const char *device_name;  // BLE name, at most 8 bytes to fit the advertisement
     int route_prio;           // higher wins; ESP-IDF uses 100 for Wi-Fi, 50 for Ethernet
+    const pocketnic_card_t *card;  // name, look and settings in the phone app; NULL for none.
+                                   // Must stay valid after the call
 } pocketnic_config_t;
 
 #define POCKETNIC_CONFIG_DEFAULT() {.device_name = "PktNIC", .route_prio = 10}

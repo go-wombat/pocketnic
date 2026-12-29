@@ -31,6 +31,17 @@ void face_set_mood(face_mood_t m)
     lv_obj_align(mouth, LV_ALIGN_CENTER, 0, m == FACE_SAD ? 34 : 6);
 }
 
+void face_set_color(lv_color_t color) { awake = color; }
+
+// The maker warns that more than half brightness can damage the screen.
+static uint32_t duty(int percent) { return 1023 * 45 / 100 * percent / 100; }
+
+void screen_set_light(int percent)
+{
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty(percent));
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
 static lv_obj_t *shape(lv_obj_t *parent, int w, int h, int x, int y, lv_color_t color)
 {
     lv_obj_t *o = lv_obj_create(parent);
@@ -110,9 +121,8 @@ void screen_start(void (*create)(void))
     lvgl_port_unlock();
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
     vTaskDelay(pdMS_TO_TICKS(150));  // first picture, then light
-    // The maker warns that more than half brightness can damage the screen.
     ESP_ERROR_CHECK(ledc_timer_config(&(ledc_timer_config_t){
         .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT, .freq_hz = 5000}));
     ESP_ERROR_CHECK(ledc_channel_config(&(ledc_channel_config_t){
-        .gpio_num = LIGHT, .speed_mode = LEDC_LOW_SPEED_MODE, .duty = 1023 * 45 / 100}));
+        .gpio_num = LIGHT, .speed_mode = LEDC_LOW_SPEED_MODE, .duty = duty(100)}));
 }

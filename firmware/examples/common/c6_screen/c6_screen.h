@@ -12,5 +12,7 @@ void screen_start(void (*create)(void));
 // One face per program. Returns its container.
 lv_obj_t *face_create(lv_obj_t *parent, lv_color_t color);
 void face_set_mood(face_mood_t mood);
+void face_set_color(lv_color_t color);  // while awake; shown by the next face_set_mood()
+void screen_set_light(int percent);     // of what is safe for this screen
 // Centred white text that wraps, `y` pixels from the top.
 lv_obj_t *screen_label(const lv_font_t *font, int y);

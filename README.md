@@ -245,6 +245,62 @@ For an ESP32-C5, use `set-target esp32c5`. The S3 settings are for a board with 
 | `stop`, `start` | switches PocketNIC and Bluetooth off and on |
 | `forget` | forgets the paired phone |
 
+## Name, look and settings in the app
+
+Your device can tell the app what it is and which settings it has. The app draws the settings, so you need no app and no web page of your own. Everything is optional.
+
+```c
+static pocketnic_setting_t settings[] = {
+    {.type = POCKETNIC_CHOICE, .label = "Face", .group = "Look", .options = "Cat|Dog|Robot"},
+    {.type = POCKETNIC_NUMBER, .label = "Brightness", .group = "Look", .value = 60, .min = 0, .max = 100, .step = 5, .unit = "%"},
+    {.type = POCKETNIC_SWITCH, .label = "Sound", .value = 1},
+    {.type = POCKETNIC_BUTTON, .label = "Find it", .options = "Beep"},
+};
+
+static const char *on_change(size_t index, int32_t value)
+{
+    if (index == 1 && value > 30 && battery_is_low()) {
+        return "Battery is low";  // the app shows this, and the old value stays
+    }
+    apply_and_save(index, value);
+    return NULL;
+}
+
+static const pocketnic_card_t card = {
+    .name = "Mochi", .maker = "Tiny Pets Lab", .kind = "pet", .color = 0xFF9500,
+    .settings = settings, .settings_count = 4, .on_change = on_change,
+};
+
+pocketnic_config_t config = POCKETNIC_CONFIG_DEFAULT();
+config.card = &card;
+pocketnic_start(&config);
+```
+
+- `kind` picks the drawing: `pet`, `keychain`, `watch`, `display` or `sensor`.
+- PocketNIC keeps `settings[].value` up to date, but does not store it. Save it in `on_change` and load it before `pocketnic_start()`.
+- If a value changes on the device itself, call `pocketnic_set_value(index, value)`.
+- Up to 32 settings. Keep labels under 32 characters. All of it together may take 2 KB; if it does not fit, `pocketnic_start()` returns an error.
+- `on_change` runs in PocketNIC's own task. Be quick there, and give long work to a task of yours.
+
+## Let people choose their Wi-Fi in the app
+
+For a device without a screen or keys. One line, and the app shows a "Wi-Fi" row in the settings of your device:
+
+```c
+#include "pocketnic_wifi.h"
+
+ESP_ERROR_CHECK(pocketnic_wifi_start());
+```
+
+The device sends the networks it sees, the user picks one and types the password. In the EU, on iOS 26.5 or later, the iPhone can also hand over its own networks, without a password.
+
+- This is optional. Without the call the app shows no Wi-Fi, and none of this code is in your program.
+- Do not call it if your program manages Wi-Fi itself.
+- A new network is stored only after it has worked. Up to 4 are kept.
+- The passwords are in NVS. They are only secret if you turn on NVS or flash encryption.
+- Away from home the device looks for its networks less and less often, down to every 5 minutes.
+- Set `CONFIG_ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF=y`, as in [Use Wi-Fi and the phone together](#use-wi-fi-and-the-phone-together).
+
 ## See errors without a cable
 
 The app has a Developer mode with a live log. PocketNIC reports Bluetooth trouble, damaged or lost packets, and crashes by itself. Add one line to see failed requests, HTTP errors and retries:

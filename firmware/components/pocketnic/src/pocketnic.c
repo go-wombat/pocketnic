@@ -18,6 +18,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "pnic_card.h"
+#include "pnic_extra.h"
 #include "pnic_netif.h"
 #include "pnic_pace.h"
 #include "pnic_radio.h"
@@ -34,6 +36,7 @@ enum {
     RX_RESERVE = 64,    // kept free for connection events
     RADIO_RETRY_MS = 5,
     LOSS_REPORT_MS = 5000,    // at most one report about lost packets in this time
+    MESSAGE_RETRY_MS = 3000,  // longer than the slowest answer of an idle phone
 };
 
 static struct {
@@ -42,14 +45,20 @@ static struct {
     SemaphoreHandle_t parked;  // the worker no longer uses BLE
     pnic_link_t link;
     pace_t pace;  // worker task only
-    uint8_t reassembly[PNIC_IP_MTU], sending[PNIC_IP_MTU];
+    uint8_t reassembly[PNIC_IP_MTU], sending[PNIC_IP_MTU], message[128];
+    uint32_t message_since;
     bool radio_busy;
     atomic_uint_fast32_t rx_full;
 } s;
 
 // ---- Inbox -----------------------------------------------------------------------
 
-void pnic_worker_wake(void) { xTaskNotifyGive(s.worker); }
+void pnic_worker_wake(void)
+{
+    if (s.worker) {
+        xTaskNotifyGive(s.worker);
+    }
+}
 
 bool pnic_worker_post(const uint8_t *item, size_t len)
 {
@@ -79,6 +88,19 @@ static void adjust_timing(void)
     }
 }
 
+// ---- Optional parts ---------------------------------------------------------------------
+
+static const pnic_extra_t *_Atomic extra;
+
+void pnic_extra_set(const pnic_extra_t *e)
+{
+    e->session();
+    atomic_store(&extra, e);
+    if (s.worker) {
+        pnic_worker_wake();
+    }
+}
+
 // ---- Link callbacks ------------------------------------------------------------------
 
 static bool link_send(void *ctx, const uint8_t *pdu, size_t len)
@@ -97,12 +119,50 @@ static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
 {
     pnic_pace_start(&s.pace, now_ms());
     pnic_radio_session_changed();
+    static uint32_t described;
+    if (up && c->session != described) {  // not for a change of the phone's network
+        described = c->session;
+        pnic_card_session();
+        const pnic_extra_t *e = atomic_load(&extra);
+        if (e) {
+            e->session();
+        }
+    }
     ESP_LOGI(TAG, "session %s, phone %s, reason %d", up ? "up" : "down", c->upstream ? "online" : "offline", reason);
     if (up && c->upstream) {
         pnic_netif_up(c);
     } else {
         pnic_netif_down();
     }
+}
+
+static void link_message(void *ctx, const uint8_t *data, size_t len)
+{
+    pnic_pace_packet(&s.pace, now_ms());  // somebody is using the settings: answer quickly
+    pnic_card_receive(data, len);
+    const pnic_extra_t *e = atomic_load(&extra);
+    if (e) {
+        e->receive(data, len);
+    }
+}
+
+// Repeats a message that got no answer. Returns true while one is under way.
+static bool watch_message(void)
+{
+    static uint8_t seq;
+    const pnic_message_t *m = &s.link.message;
+    if (pnic_message_idle(m)) {
+        return false;
+    }
+    if (!m->tx_waiting || m->tx_seq != seq) {
+        seq = m->tx_seq;
+        s.message_since = now_ms();
+    } else if (now_ms() - s.message_since >= MESSAGE_RETRY_MS) {
+        s.message_since = now_ms();
+        pnic_message_retry(&s.link.message);
+        pnic_link_poll(&s.link);
+    }
+    return true;
 }
 
 // ---- Worker task -----------------------------------------------------------------------
@@ -183,12 +243,12 @@ static bool send_one(void)
 
 static void worker(void *arg)
 {
-    bool losses = false, follow_dns = false;
+    bool losses = false, follow_dns = false, message = false;
     while (true) {
         bool waiting = pnic_radio_connected() && !s.link.up;
         uint32_t quiet = s.link.up ? pnic_pace_wait(&s.pace, now_ms(), pnic_radio_is_slow()) : PACE_FOREVER;
         TickType_t wait = quiet == PACE_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(quiet) + 1;
-        if (waiting || losses || follow_dns) {
+        if (waiting || losses || follow_dns || message) {
             wait = MIN(wait, pdMS_TO_TICKS(1000));
         }
         ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1 : wait);
@@ -200,6 +260,9 @@ static void worker(void *arg)
         do {
             more = receive_one();
             more |= send_one();
+            more |= pnic_card_send(&s.link);
+            const pnic_extra_t *e = atomic_load(&extra);
+            more |= e && e->send(&s.link);
             pnic_link_poll(&s.link);
             // Between packets, so that a report never delays one that is already going out.
             if (pnic_link_tx_idle(&s.link)) {
@@ -209,6 +272,7 @@ static void worker(void *arg)
         adjust_timing();
         losses = report_losses();
         follow_dns = pnic_netif_follow_dns();
+        message = watch_message();
         // A packet may still be waiting while credit or the radio blocks us; the
         // next CREDIT or the retry timer brings us back here.
     }
@@ -220,12 +284,14 @@ static void worker(void *arg)
 // the interface or a queue away from another task.
 static esp_err_t prepare(void)
 {
-    static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state};
+    static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state,
+                                   .message = link_message};
     s.rx = s.rx ? s.rx : xMessageBufferCreate(RX_QUEUE);
     s.parked = s.parked ? s.parked : xSemaphoreCreateBinary();
     ESP_RETURN_ON_FALSE(s.rx && s.parked, ESP_ERR_NO_MEM, TAG, "no memory for queues");
     pnic_link_init(&s.link, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
-    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 4096, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
+    pnic_message_init(&s.link.message, s.message, sizeof(s.message));
+    ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 5120, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
                         "cannot create the task");
     if (pnic_report_init(s.worker)) {
         pnic_report_restart();
@@ -243,6 +309,9 @@ static esp_err_t start(const pocketnic_config_t *config)
     ESP_RETURN_ON_FALSE(!pnic_radio_running(), ESP_ERR_INVALID_STATE, TAG, "already started");
     ESP_RETURN_ON_FALSE(config && config->device_name && strlen(config->device_name) <= 8, ESP_ERR_INVALID_ARG, TAG,
                         "device name is missing or longer than 8 bytes");
+    // Nothing uses the card now: without a radio there is no session.
+    ESP_RETURN_ON_FALSE(pnic_card_init(config->card), ESP_ERR_INVALID_ARG, TAG,
+                        "card: a label, option or limit is missing or wrong, or it is too long");
     ESP_RETURN_ON_ERROR(pnic_netif_init(config->route_prio), TAG, "interface");
     if (!s.worker) {
         ESP_RETURN_ON_ERROR(prepare(), TAG, "start");
@@ -287,6 +356,13 @@ esp_err_t pocketnic_forget_phone(void)
     esp_err_t err = pnic_radio_forget();
     atomic_flag_clear(&busy);
     return err;
+}
+
+void pocketnic_set_value(size_t index, int32_t value)
+{
+    if (pnic_card_set_value(index, value) && s.worker) {
+        pnic_worker_wake();
+    }
 }
 
 void pocketnic_get_status(pocketnic_status_t *out)
