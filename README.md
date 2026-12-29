@@ -7,10 +7,10 @@
 PocketNIC puts your ESP32 online through the iPhone in your pocket. In the car, on the train, up a mountain: if your phone is online, so is your gadget. Your HTTPS, WebSocket and MQTT code stays as it is, and at home the gadget can keep using Wi-Fi.
 
 1. [Add PocketNIC](#add-it-to-your-project) to your ESP32 project.
-2. Pair it with the iPhone app once.
+2. Get the [iPhone app](https://testflight.apple.com/join/XjnvETvM) (free beta) and pair it once.
 3. Put the phone in your pocket and go.
 
-**[pocketnic.dev](https://pocketnic.dev)**: see how it works, and get an email when the app is out.
+**[pocketnic.dev](https://pocketnic.dev)**: see how it works.
 
 ## Why not just use the hotspot?
 
@@ -29,7 +29,7 @@ No SIM card and no server of ours in between.
 your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ```
 
-> **The iPhone app is coming soon to the App Store.** Your board needs it to go online.
+> **Your board needs the iPhone app to go online.** It is in open beta: [join on TestFlight](https://testflight.apple.com/join/XjnvETvM). Places are limited for now.
 
 ## What works
 
