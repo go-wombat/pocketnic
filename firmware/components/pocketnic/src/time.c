@@ -40,6 +40,6 @@ static bool on_send(pnic_link_t *link) { return pnic_clock_send(link, (uint32_t)
 esp_err_t pocketnic_time_start(void)
 {
     static const pnic_extra_t EXTRA = {.session = pnic_clock_session, .receive = on_message, .send = on_send};
-    pnic_extra_set(&EXTRA);
+    pnic_extra_add(&EXTRA);
     return ESP_OK;
 }

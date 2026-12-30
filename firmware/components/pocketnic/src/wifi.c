@@ -444,7 +444,7 @@ esp_err_t pocketnic_wifi_start(void)
     ESP_RETURN_ON_ERROR(esp_event_handler_register(ASK, ESP_EVENT_ANY_ID, on_ask, NULL), TAG, "events");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi, NULL), TAG, "events");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_ip, NULL), TAG, "events");
-    pnic_extra_set(&EXTRA);
+    pnic_extra_add(&EXTRA);
     return esp_wifi_start();
 }
 

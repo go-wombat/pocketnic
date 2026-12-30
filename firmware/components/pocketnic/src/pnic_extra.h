@@ -10,5 +10,5 @@ typedef struct {
     bool (*send)(pnic_link_t *link);  // starts the next message if one is due
 } pnic_extra_t;
 
-// `extra` must stay valid for ever.
-void pnic_extra_set(const pnic_extra_t *extra);
+// `extra` must stay valid for ever. Adding it again only wakes PocketNIC's task.
+void pnic_extra_add(const pnic_extra_t *extra);

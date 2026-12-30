@@ -94,16 +94,21 @@ static void adjust_timing(void)
 
 // ---- Optional parts ---------------------------------------------------------------------
 
-static const pnic_extra_t *_Atomic extras[2];  // Wi-Fi and time
+static const pnic_extra_t *_Atomic extras[3];  // Wi-Fi, time and notifications
 #define EXTRAS (sizeof(extras) / sizeof(extras[0]))
 
-void pnic_extra_set(const pnic_extra_t *e)
+void pnic_extra_add(const pnic_extra_t *e)
 {
-    e->session();
     for (size_t i = 0; i < EXTRAS; i++) {
         const pnic_extra_t *none = NULL;
-        if (atomic_compare_exchange_strong(&extras[i], &none, e) || none == e) {
+        if (atomic_load(&extras[i]) == e) {
             break;
+        }
+        if (!atomic_load(&extras[i])) {
+            e->session();
+            if (atomic_compare_exchange_strong(&extras[i], &none, e) || none == e) {
+                break;
+            }
         }
     }
     if (s.worker) {

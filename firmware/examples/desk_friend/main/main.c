@@ -34,16 +34,17 @@
 #define TIME_ZONE "CET-1CEST,M3.5.0,M10.5.0/3"  // until the phone knows better
 #define BUTTON GPIO_NUM_9  // BOOT, low while pressed
 
-enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600, PICTURE_MS = 60000, PICTURE_MAX = 20 * 1024 };
+enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600, PICTURE_MS = 60000, REMIND_MS = 10000, PICTURE_MAX = 20 * 1024 };
 
 // What the phone app shows. The order is the one of SETTINGS.
-enum { COLOR, LIGHT, CLOCK_24H, NEW_LINE, SETTINGS_COUNT };
+enum { COLOR, LIGHT, CLOCK_24H, NEW_LINE, REMIND, SETTINGS_COUNT };
 static const uint32_t COLORS[] = {0x2FA8FF, 0xFF9500, 0x34C759};
 static pocketnic_setting_t settings[SETTINGS_COUNT] = {
     [COLOR] = {.type = POCKETNIC_CHOICE, .group = "Look", .label = "Colour", .options = "Blue|Orange|Green"},
     [LIGHT] = {.type = POCKETNIC_NUMBER, .group = "Look", .label = "Brightness", .value = 100, .min = 10, .max = 100, .step = 5, .unit = "%"},
     [CLOCK_24H] = {.type = POCKETNIC_SWITCH, .group = "Clock", .label = "24-hour time", .value = 1},
     [NEW_LINE] = {.type = POCKETNIC_BUTTON, .group = "Line from the internet", .label = "Another one", .options = "Fetch"},
+    [REMIND] = {.type = POCKETNIC_BUTTON, .group = "Notifications", .label = "Say hello in 10 seconds", .options = "Start"},
 };
 
 static lv_obj_t *code, *face, *title, *detail;
@@ -150,6 +151,7 @@ static void set_text(lv_obj_t *label, const char *text)
 
 static nvs_handle_t kept;
 static volatile bool new_color;
+static volatile int remind_in_ms;
 
 static void key_of(size_t index, char key[8]) { snprintf(key, 8, "set%u", (unsigned)index); }
 
@@ -171,6 +173,10 @@ static const char *on_change(size_t index, int32_t value)
             return "It is already on its way";
         }
         xTaskNotifyGive(fetcher);
+        return NULL;
+    }
+    if (index == REMIND) {
+        remind_in_ms = REMIND_MS;
         return NULL;
     }
     char key[8];
@@ -305,6 +311,9 @@ void app_main(void)
         show();
         if (picture_left_ms > 0 && (picture_left_ms -= TICK_MS) <= 0) {
             hide_picture();
+        }
+        if (remind_in_ms > 0 && (remind_in_ms -= TICK_MS) <= 0) {
+            pocketnic_notify("Hello! You asked me to say something.");
         }
         if (gpio_get_level(BUTTON) == 0) {
             held += TICK_MS;

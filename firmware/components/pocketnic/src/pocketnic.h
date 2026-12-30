@@ -88,6 +88,12 @@ void pocketnic_report_request(const pocketnic_request_t *request);
 // example once a minute; PocketNIC sends it only when it has changed. From any task.
 void pocketnic_set_battery(int percent, bool charging);
 
+// Shows a notification on the phone, with the device's name above `text`: UTF-8, at most
+// 160 bytes, longer ones are cut. While the phone is away the newest 4 wait for it. The
+// user can switch them off, and the app holds back a device that sends too many. From
+// any task, not from an interrupt. Returns ESP_ERR_INVALID_ARG if there is no text.
+esp_err_t pocketnic_notify(const char *text);
+
 #ifdef __cplusplus
 }
 #endif
