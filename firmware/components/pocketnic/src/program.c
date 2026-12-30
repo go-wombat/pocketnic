@@ -9,6 +9,7 @@
 #include "sdkconfig.h"
 
 #include "pnic_card.h"
+#include "pnic_extra.h"
 #include "pnic_share.h"
 #include "pnic_worker.h"
 
@@ -27,7 +28,7 @@ static void program(void *arg)
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         bool last = atomic_exchange(&finishing, false);  // before looking, so that nothing is left behind
-        while (pnic_card_call() || pnic_share_deliver()) {
+        while (pnic_card_call() || pnic_share_deliver() || pnic_extra_call()) {
             pnic_worker_wake();  // there may be an answer to send
         }
         if (last) {
@@ -38,7 +39,12 @@ static void program(void *arg)
 
 bool pnic_program_start(const pocketnic_card_t *card)
 {
-    if (task || !card || (!card->on_change && !card->share.on_share)) {
+    return !card || (!card->on_change && !card->share.on_share) || pnic_program_need();
+}
+
+bool pnic_program_need(void)
+{
+    if (task) {
         return true;
     }
     finished = finished ? finished : xSemaphoreCreateBinary();

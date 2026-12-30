@@ -43,6 +43,9 @@ typedef struct {
     bool connected, up;
     bool paired;     // a phone owns this board; no other phone can pair
     bool encrypted;  // the current connection uses that phone's key
+    int last_disconnect;  // why that phone's connection ended last, as a NimBLE code such as
+                          // 0x208 for a lost signal; 0 if it has not. Good for a log.
+                          // link.sessions tells whether it has been back since
 } pocketnic_status_t;
 
 esp_err_t pocketnic_start(const pocketnic_config_t *config);

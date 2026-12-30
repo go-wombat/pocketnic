@@ -302,7 +302,7 @@ void app_main(void)
     pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
     cfg.card = &card;
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
-    ESP_ERROR_CHECK(pocketnic_time_start());  // the phone sets the clock
+    ESP_ERROR_CHECK(pocketnic_time_start(NULL));  // the phone sets the clock
     ESP_ERROR_CHECK(pocketnic_wifi_start());  // the user chooses the network in the app
 
     gpio_config_t pin = {.pin_bit_mask = 1ULL << BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};

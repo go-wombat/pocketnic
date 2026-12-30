@@ -77,6 +77,7 @@ static struct {
     atomic_bool secure;  // the current connection may carry data
     atomic_bool unseen;  // advertising should run, but does not
     atomic_uint_fast16_t conn, interval, latency;
+    atomic_int last_disconnect;
     atomic_uint_fast32_t idle_since;  // tick when a central connected or lost its session
 } s = {.conn = BLE_HS_CONN_HANDLE_NONE};
 
@@ -313,6 +314,7 @@ static void on_disconnect(int reason)
 {
     ESP_LOGI(TAG, "disconnected, reason 0x%x", reason);
     if (atomic_load(&s.secure)) {  // strangers are not worth a line
+        atomic_store(&s.last_disconnect, reason);
         pnic_report_disconnect(reason);
     }
     atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
@@ -531,4 +533,5 @@ void pnic_radio_status(pocketnic_status_t *out)
     out->conn_interval_us_div_1250 = atomic_load(&s.interval);
     out->paired = atomic_load(&s.paired);
     out->encrypted = SECURE && atomic_load(&s.secure);
+    out->last_disconnect = atomic_load(&s.last_disconnect);
 }

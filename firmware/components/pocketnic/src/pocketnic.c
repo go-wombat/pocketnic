@@ -116,6 +116,17 @@ void pnic_extra_add(const pnic_extra_t *e)
     }
 }
 
+bool pnic_extra_call(void)
+{
+    for (size_t i = 0; i < EXTRAS; i++) {
+        const pnic_extra_t *e = atomic_load(&extras[i]);
+        if (e && e->call && e->call()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ---- Link callbacks ------------------------------------------------------------------
 
 static bool link_send(void *ctx, const uint8_t *pdu, size_t len)
@@ -159,13 +170,13 @@ static void link_message(void *ctx, const uint8_t *data, size_t len)
 {
     pnic_pace_packet(&s.pace, now_ms());  // somebody is using the settings: answer quickly
     pnic_card_receive(data, len);
-    pnic_program_wake();
     for (size_t i = 0; i < EXTRAS; i++) {
         const pnic_extra_t *e = atomic_load(&extras[i]);
         if (e) {
             e->receive(data, len);
         }
     }
+    pnic_program_wake();
 }
 
 // Repeats a message that got no answer. Returns true while one is under way.
@@ -360,7 +371,7 @@ static esp_err_t stop(void)
 {
     ESP_RETURN_ON_FALSE(pnic_radio_running(), ESP_ERR_INVALID_STATE, TAG, "not running");
     // It would wait for itself.
-    ESP_RETURN_ON_FALSE(!pnic_program_is_caller(), ESP_ERR_INVALID_STATE, TAG, "cannot stop inside on_change or on_share");
+    ESP_RETURN_ON_FALSE(!pnic_program_is_caller(), ESP_ERR_INVALID_STATE, TAG, "cannot stop inside on_change, on_share or on_zone");
     ESP_RETURN_ON_ERROR(pnic_radio_halt(), TAG, "stop");
     // The host task is gone, so this task may write to the queue now. The worker must
     // have left BLE before its memory is freed.
