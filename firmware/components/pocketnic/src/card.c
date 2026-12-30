@@ -5,10 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pnic_share.h"
+
 // First byte of a message.
 enum { M_CARD = 1, M_VALUES = 2, M_REFUSED = 3, M_SET = 1 };
 // Records of M_CARD: tag, length, content. A receiver skips tags it does not know.
-enum { R_NAME = 1, R_KIND = 2, R_COLOR = 3, R_MAKER = 4, R_GROUP = 16, R_SETTING = 17 };
+enum { R_NAME = 1, R_KIND = 2, R_COLOR = 3, R_MAKER = 4, R_SHARE = 5, R_GROUP = 16, R_SETTING = 17 };
 enum { F_CONFIRM = 1, REASON_MAX = 80 };
 
 static struct {
@@ -114,6 +116,12 @@ static void describe(writer_t *w, const pocketnic_card_t *c)
     if (c->color) {
         uint8_t rgb[] = {(uint8_t)(c->color >> 16), (uint8_t)(c->color >> 8), (uint8_t)c->color};
         record(w, R_COLOR, rgb, 3);
+    }
+    if (c->share.on_share) {
+        uint8_t r[255];
+        size_t n = pnic_share_describe(&c->share, r, sizeof(r));
+        w->bad |= !n;
+        record(w, R_SHARE, r, n);
     }
     const char *group = "";
     for (size_t i = 0; i < c->settings_count; i++) {

@@ -24,6 +24,7 @@
 #include "pnic_pace.h"
 #include "pnic_radio.h"
 #include "pnic_report.h"
+#include "pnic_share.h"
 #include "pnic_worker.h"
 
 ESP_EVENT_DEFINE_BASE(POCKETNIC_EVENT);
@@ -211,6 +212,7 @@ static bool receive_one(void)
     case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
     case ITEM_STOPPED:
         pnic_link_disconnected(&s.link);  // without a link this task makes no BLE calls
+        pnic_share_deliver();             // the last chance: afterwards the card may go away
         xSemaphoreGive(s.parked);
         break;
     }
@@ -258,6 +260,10 @@ static void worker(void *arg)
         s.radio_busy = false;
         bool more;
         do {
+            if (pnic_share_moved()) {
+                pnic_pace_open(&s.pace, now_ms());
+            }
+            pnic_share_deliver();
             more = receive_one();
             more |= send_one();
             more |= pnic_card_send(&s.link);
@@ -312,6 +318,7 @@ static esp_err_t start(const pocketnic_config_t *config)
     // Nothing uses the card now: without a radio there is no session.
     ESP_RETURN_ON_FALSE(pnic_card_init(config->card), ESP_ERR_INVALID_ARG, TAG,
                         "card: a label, option or limit is missing or wrong, or it is too long");
+    pnic_share_init(config->card ? &config->card->share : NULL);
     ESP_RETURN_ON_ERROR(pnic_netif_init(config->route_prio), TAG, "interface");
     if (!s.worker) {
         ESP_RETURN_ON_ERROR(prepare(), TAG, "start");

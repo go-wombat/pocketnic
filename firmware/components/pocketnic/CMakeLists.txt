@@ -1,5 +1,5 @@
 idf_component_register(SRCS "src/card.c" "src/message.c" "src/netif.c" "src/owner.c" "src/pace.c" "src/pnic_link.c" "src/pocketnic.c"
-                            "src/radio.c" "src/report.c" "src/request.c" "src/route.c" "src/wifi.c" "src/wifi_message.c"
+                            "src/radio.c" "src/report.c" "src/request.c" "src/route.c" "src/share.c" "src/wifi.c" "src/wifi_message.c"
                        INCLUDE_DIRS "src"
                        REQUIRES esp_netif esp_event
                        PRIV_REQUIRES bt lwip nvs_flash esp_timer esp_wifi

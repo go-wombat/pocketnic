@@ -5,9 +5,12 @@
 // Unpaired, it shows its setup code: scan it with the iPhone's camera.
 // Press BOOT for a new line. Hold it for 5 s to forget the phone.
 // Its settings and its Wi-Fi are in the phone app, below its picture.
+// Share a link, a text or a picture with it from any app of the phone: it shows them.
+// Pictures go away after a minute or with BOOT.
 //
 // Board: Waveshare ESP32-C6-LCD-1.47.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -30,7 +33,7 @@
 #define TIME_ZONE "CET-1CEST,M3.5.0,M10.5.0/3"
 #define BUTTON GPIO_NUM_9  // BOOT, low while pressed
 
-enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600 };
+enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600, PICTURE_MS = 60000, PICTURE_MAX = 20 * 1024 };
 
 // What the phone app shows. The order is the one of SETTINGS.
 enum { COLOR, LIGHT, CLOCK_24H, NEW_LINE, SETTINGS_COUNT };
@@ -181,7 +184,62 @@ static const char *on_change(size_t index, int32_t value)
     return NULL;
 }
 
+// ---- Things shared from other apps ----
+
+static lv_obj_t *picture;
+static lv_image_dsc_t photo;
+static volatile int picture_left_ms;
+
+static void hide_picture(void)
+{
+    lvgl_port_lock(0);
+    if (picture) {
+        lv_obj_delete(picture);
+        lv_image_cache_drop(&photo);
+        free((void *)photo.data);
+        picture = NULL;
+    }
+    lvgl_port_unlock();
+}
+
+static void show_picture(const pocketnic_shared_t *shared)
+{
+    hide_picture();
+    uint8_t *copy = malloc(shared->image_size);
+    if (!copy) {
+        pocketnic_report(true, "No memory for the picture");
+        return;
+    }
+    memcpy(copy, shared->image, shared->image_size);
+    lvgl_port_lock(0);
+    photo = (lv_image_dsc_t){.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RAW, .w = shared->image_width, .h = shared->image_height},
+                             .data = copy, .data_size = shared->image_size};
+    picture = lv_image_create(lv_screen_active());
+    lv_obj_set_size(picture, SCREEN_WIDTH, SCREEN_HEIGHT);
+    lv_obj_set_style_bg_color(picture, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(picture, LV_OPA_COVER, 0);
+    lv_image_set_src(picture, &photo);
+    lv_image_set_inner_align(picture, LV_IMAGE_ALIGN_CENTER);
+    lvgl_port_unlock();
+    picture_left_ms = PICTURE_MS;
+}
+
+static void on_share(const pocketnic_shared_t *shared)
+{
+    printf("SHARED,%s,%u\n", shared->image ? "picture" : shared->link ? "link" : "text", (unsigned)shared->image_size);
+    if (shared->image) {
+        show_picture(shared);
+        return;
+    }
+    hide_picture();
+    lvgl_port_lock(0);
+    strlcpy(line, shared->text ? shared->text : shared->link, sizeof(line));
+    lvgl_port_unlock();
+}
+
 static const pocketnic_card_t card = {.name = "Pixel", .kind = "pet", .color = 0x2FA8FF,
+                                      .share = {.links = "*", .text = true, .image_width = SCREEN_WIDTH, .image_height = SCREEN_HEIGHT,
+                                                .max_size = PICTURE_MAX, .on_share = on_share},
                                       .settings = settings, .settings_count = SETTINGS_COUNT, .on_change = on_change};
 
 static void show(void)
@@ -242,6 +300,9 @@ void app_main(void)
     ESP_ERROR_CHECK(gpio_config(&pin));
     for (int held = 0;; vTaskDelay(pdMS_TO_TICKS(TICK_MS))) {
         show();
+        if (picture_left_ms > 0 && (picture_left_ms -= TICK_MS) <= 0) {
+            hide_picture();
+        }
         if (gpio_get_level(BUTTON) == 0) {
             held += TICK_MS;
             if (held == HOLD_MS) {
@@ -249,7 +310,12 @@ void app_main(void)
             }
         } else {
             if (held && held < HOLD_MS) {
-                xTaskNotifyGive(fetcher);
+                if (picture) {
+                    picture_left_ms = 0;
+                    hide_picture();
+                } else {
+                    xTaskNotifyGive(fetcher);
+                }
             }
             held = 0;
         }

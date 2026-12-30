@@ -89,6 +89,8 @@ PocketNIC keeps `settings[].value` up to date, but does not store it. That is wh
 
 **Limits:** 32 settings, labels under 32 characters, 2 KB for everything together. If a setting is wrong or there is too much, `pocketnic_start()` returns an error.
 
+To receive links and pictures from other apps, see [Share from the phone](sharing.md).
+
 To let the user choose the Wi-Fi of your device on the same page, see [Wi-Fi](wifi.md).
 
 A complete program is in [`desk_friend`](../firmware/examples/desk_friend).

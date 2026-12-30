@@ -31,6 +31,30 @@ typedef struct {
     bool confirm;         // POCKETNIC_BUTTON: red, and the app asks first
 } pocketnic_setting_t;
 
+// Something that the user sent to the device from another app's share menu. Everything
+// here is valid only during on_share: copy what you want to keep.
+typedef struct {
+    const char *link;      // the link, or NULL
+    const char *text;      // what came with the link, or the shared text itself; may be NULL
+    const uint8_t *image;  // a JPEG file, or NULL
+    size_t image_size;
+    uint16_t image_width, image_height;
+} pocketnic_shared_t;
+
+// What the device takes. The phone offers it only for things that fit.
+typedef struct {
+    // Which links: "open.spotify.com|google.com/maps". A site includes its subdomains, and
+    // a path includes everything that starts with it. "*" takes all links, NULL none.
+    const char *links;
+    bool text;
+    uint16_t image_width, image_height;  // the phone shrinks pictures to fit in; 0 for no pictures
+    // The longest thing you want, in bytes. PocketNIC needs this much memory while it
+    // arrives. 0 means 2048, or 24576 with pictures.
+    size_t max_size;
+    // Runs in PocketNIC's own task: be quick, and leave long work to a task of yours.
+    void (*on_share)(const pocketnic_shared_t *shared);
+} pocketnic_share_t;
+
 typedef struct {
     const char *name;   // "Mochi", up to 24 characters; the user can change it in the app
     const char *maker;  // "Tiny Pets Lab", up to 24 characters; shown as "not verified"
@@ -44,6 +68,8 @@ typedef struct {
     // checked against the limits. Store what should survive a restart. This runs in
     // PocketNIC's own task: be quick, and leave long work to a task of yours.
     const char *(*on_change)(size_t index, int32_t value);
+
+    pocketnic_share_t share;
 } pocketnic_card_t;
 
 // Tells the app that settings[index] has a new value, for example after a press on the

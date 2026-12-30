@@ -17,8 +17,10 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#include "nvs.h"
 #include "pnic_owner.h"
 #include "pnic_report.h"
+#include "pnic_share.h"
 #include "pnic_worker.h"
 
 #if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
@@ -158,13 +160,20 @@ static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *
     if (OS_MBUF_PKTLEN(ctxt->om) > PDU_MAX || ble_hs_mbuf_to_flat(ctxt->om, item + 1, PDU_MAX, &len) != 0) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     }
+    if (pnic_share_owns(item + 1, len)) {
+        pnic_radio_session_changed();  // it needs no session, only the time to finish
+        int result = pnic_share_receive(item + 1, len);
+        pnic_worker_wake();
+        return result;
+    }
     pnic_worker_post(item, len + 1);  // if it is lost, the link sees a gap and drops the packet
     return 0;
 }
 
 // Subscribing is what makes a phone show its pairing prompt.
 #define NOTIFY_FLAGS (BLE_GATT_CHR_F_NOTIFY | (SECURE ? BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC : 0))
-#define WRITE_FLAGS (BLE_GATT_CHR_F_WRITE_NO_RSP | (SECURE ? BLE_GATT_CHR_F_WRITE_ENC : 0))
+// With an answer only for what the user shares: pnic_share.h.
+#define WRITE_FLAGS (BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE | (SECURE ? BLE_GATT_CHR_F_WRITE_ENC : 0))
 
 static const struct ble_gatt_svc_def SERVICES[] = {
     {.type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -175,6 +184,44 @@ static const struct ble_gatt_svc_def SERVICES[] = {
              {.uuid = &TO_BOARD.u, .access_cb = on_access, .flags = WRITE_FLAGS},
              {0}}},
     {0}};
+
+// A phone remembers the service of a paired board and does not look again by itself.
+// Count up with every change of SERVICES, so that a phone hears about it once.
+enum { SERVICES_VERSION = 2 };
+
+static uint8_t announced_version(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("pocketnic", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "services", &v);
+        nvs_close(h);
+    }
+    return v;
+}
+
+static void set_announced_version(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("pocketnic", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "services", SERVICES_VERSION);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void announce_services(void)
+{
+    if (announced_version() == SERVICES_VERSION) {
+        return;
+    }
+    if (pnic_owner_exists()) {
+        ESP_LOGI(TAG, "telling the phone about the new service");
+        ble_svc_gatt_changed(1, 0xffff);  // goes out with the next encrypted connection
+    } else {
+        set_announced_version();
+    }
+}
 
 static int on_gap(struct ble_gap_event *event, void *arg);
 
@@ -271,6 +318,7 @@ static int on_gap(struct ble_gap_event *event, void *arg)
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
+        pnic_share_closed();
         on_disconnect(event->disconnect.reason);
         break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -289,6 +337,13 @@ static int on_gap(struct ble_gap_event *event, void *arg)
         }
         note_interval(event->conn_update.conn_handle);
         queue_event(ITEM_TIMING, 0);
+        break;
+    case BLE_GAP_EVENT_NOTIFY_TX:
+        // Only that announcement goes out as an indication.
+        if (event->notify_tx.indication && event->notify_tx.status == BLE_HS_EDONE) {
+            ESP_LOGI(TAG, "the phone knows the new service");
+            set_announced_version();
+        }
         break;
     case BLE_GAP_EVENT_MTU:
         queue_event(ITEM_ATT, att_payload(event->mtu.conn_handle));
@@ -328,6 +383,7 @@ static void on_sync(void)
         pnic_owner_install();
         ble_hs_misc_restore_irks();
         refresh_pairing();
+        announce_services();
     }
     advertise(true);
 }
