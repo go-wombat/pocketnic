@@ -109,7 +109,7 @@ Set the clock with SNTP before your first TLS connection if you check certificat
 | | |
 |---|---|
 | [Use the driver](docs/driver.md) | open connections, battery, errors, changing the phone, ESP32-P4, Arduino |
-| [Settings in the app](docs/settings.md) | give your device a name, a look and its own settings page, without writing an app |
+| [Settings in the app](docs/settings.md) | give your device a name, a look, a battery level and its own settings page, without writing an app |
 | [Share from the phone](docs/sharing.md) | receive links, texts and pictures from the share menu of any app |
 | [Wi-Fi](docs/wifi.md) | use Wi-Fi and the phone together, let the user choose the network in the app |
 | [Switch your project from Wi-Fi](docs/switch-from-wifi.md) | what to change in a Wi-Fi project |

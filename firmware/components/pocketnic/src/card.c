@@ -18,8 +18,10 @@ static struct {
     uint8_t *out;  // the message going out
     size_t size;
     bool announce;
-    int refused;  // index, or -1
+    atomic_int refused;  // index, or -1; then `reason` belongs to pnic_card_call()
     char reason[REASON_MAX + 1];
+    atomic_uint_fast32_t wished;  // one bit for every setting the phone wants to change
+    atomic_int_fast32_t wish[POCKETNIC_MAX_SETTINGS];
     atomic_uint_fast32_t dirty;  // one bit for every value the phone does not know
 } s = {.refused = -1};
 
@@ -154,6 +156,7 @@ bool pnic_card_init(const pocketnic_card_t *card)
         return false;
     }
     s.card = card;
+    atomic_store(&s.wished, 0);
     pnic_card_session();
     return true;
 }
@@ -161,7 +164,7 @@ bool pnic_card_init(const pocketnic_card_t *card)
 void pnic_card_session(void)
 {
     s.announce = s.card;
-    s.refused = -1;
+    atomic_store(&s.refused, -1);
     atomic_store(&s.dirty, 0);
 }
 
@@ -185,7 +188,7 @@ static void refuse(size_t index, const char *why)
     }
     memcpy(s.reason, why, n);
     s.reason[n] = 0;
-    s.refused = (int)index;
+    atomic_store(&s.refused, (int)index);
 }
 
 void pnic_card_receive(const uint8_t *m, size_t len)
@@ -193,22 +196,37 @@ void pnic_card_receive(const uint8_t *m, size_t len)
     if (!s.card || len != 6 || m[0] != M_SET || m[1] >= s.card->settings_count) {
         return;
     }
-    size_t i = m[1];
+    atomic_store(&s.wish[m[1]], (int32_t)(m[2] | (uint32_t)m[3] << 8 | (uint32_t)m[4] << 16 | (uint32_t)m[5] << 24));
+    atomic_fetch_or(&s.wished, 1u << m[1]);
+}
+
+bool pnic_card_call(void)
+{
+    uint32_t wished = (uint32_t)atomic_load(&s.wished);
+    if (!s.card || !wished || atomic_load(&s.refused) >= 0) {
+        return false;
+    }
+    size_t i = 0;
+    while (!(wished & 1u << i)) {
+        i++;
+    }
+    atomic_fetch_and(&s.wished, ~(uint_fast32_t)(1u << i));  // first, so that a newer wish counts again
+    int32_t v = (int32_t)atomic_load(&s.wish[i]);
     pocketnic_setting_t *x = &s.card->settings[i];
-    int32_t v = (int32_t)(m[2] | (uint32_t)m[3] << 8 | (uint32_t)m[4] << 16 | (uint32_t)m[5] << 24);
     if (!in_range(x, v)) {
         refuse(i, "Not possible");
-        return;
+        return true;
     }
     const char *why = s.card->on_change ? s.card->on_change(i, v) : NULL;
     if (why) {
         refuse(i, why);
-        return;
+        return true;
     }
     if (x->type != POCKETNIC_BUTTON) {
         x->value = v;
     }
     atomic_fetch_or(&s.dirty, 1u << i);  // tells the phone that it worked
+    return true;
 }
 
 bool pnic_card_send(pnic_link_t *link)
@@ -226,12 +244,13 @@ bool pnic_card_send(pnic_link_t *link)
             return false;
         }
         describe(&w, s.card);
-    } else if (s.refused >= 0) {
+    } else if (atomic_load(&s.refused) >= 0) {
+        int refused = atomic_load(&s.refused);
         put8(&w, M_REFUSED);
-        put8(&w, (uint8_t)s.refused);
-        put32(&w, s.card->settings[s.refused].value);
+        put8(&w, (uint8_t)refused);
+        put32(&w, s.card->settings[refused].value);
         put(&w, s.reason, strlen(s.reason));
-        s.refused = -1;
+        atomic_store(&s.refused, -1);
     } else {
         uint32_t dirty = (uint32_t)atomic_exchange(&s.dirty, 0);
         if (!dirty) {

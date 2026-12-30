@@ -1,4 +1,4 @@
-idf_component_register(SRCS "src/card.c" "src/message.c" "src/netif.c" "src/owner.c" "src/pace.c" "src/pnic_link.c" "src/pocketnic.c"
+idf_component_register(SRCS "src/battery.c" "src/card.c" "src/message.c" "src/netif.c" "src/owner.c" "src/pace.c" "src/pnic_link.c" "src/pocketnic.c" "src/program.c"
                             "src/radio.c" "src/report.c" "src/request.c" "src/route.c" "src/share.c" "src/wifi.c" "src/wifi_message.c"
                        INCLUDE_DIRS "src"
                        REQUIRES esp_netif esp_event

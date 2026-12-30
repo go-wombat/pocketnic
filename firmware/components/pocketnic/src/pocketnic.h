@@ -83,6 +83,11 @@ typedef struct {
 // Reports a failure in plain words, and a success only if it took several tries.
 void pocketnic_report_request(const pocketnic_request_t *request);
 
+// The app shows the battery next to the device's name. Measuring it is up to you: say how
+// full it is, 0 to 100, and whether it is charging. Call it as often as you like, for
+// example once a minute; PocketNIC sends it only when it has changed. From any task.
+void pocketnic_set_battery(int percent, bool charging);
+
 #ifdef __cplusplus
 }
 #endif

@@ -54,7 +54,7 @@ static const char *on_change(size_t index, int32_t value)
 
 Return `NULL` to accept the change. Return a short text to refuse it: the app shows the text and goes back to the old value. Values outside your limits never get here.
 
-`on_change` runs in PocketNIC's own task. Be quick, and give long work to a task of yours.
+The app waits for the answer, so give long work to a task of yours. `on_change` has a task of its own and may use the network.
 
 ## 3. Start
 
@@ -88,6 +88,14 @@ PocketNIC keeps `settings[].value` up to date, but does not store it. That is wh
 **Changed on the device itself**, for example with a button? Tell the app: `pocketnic_set_value(BRIGHTNESS, 80);`
 
 **Limits:** 32 settings, labels under 32 characters, 2 KB for everything together. If a setting is wrong or there is too much, `pocketnic_start()` returns an error.
+
+## Show the battery
+
+```c
+pocketnic_set_battery(76, false);  // percent, charging
+```
+
+The app shows it next to the device's name. How to measure it depends on your board. Call this as often as you like, for example once a minute: PocketNIC sends only changes. A device that never calls it has no battery in the app.
 
 To receive links and pictures from other apps, see [Share from the phone](sharing.md).
 

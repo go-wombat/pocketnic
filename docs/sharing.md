@@ -48,8 +48,9 @@ static void on_share(const pocketnic_shared_t *shared)
 - You get the link as the other app shares it. Short links, such as those of Google Maps, lead to the real address with an HTTP request.
 - Pictures are ordinary JPEG files. The phone makes a new one, without the place and time of the photo.
 - Everything in `shared` is gone when `on_share` returns. Copy what you want to keep.
-- `on_share` runs in PocketNIC's own task. Be quick, and give long work to a task of yours.
-- PocketNIC takes memory for `max_size` bytes at most, and only while something arrives.
+- `on_share` has a task of its own. It may take its time and use the network, for example to open the link.
+- PocketNIC takes memory for `max_size` bytes at most, from the first byte until `on_share` returns. If something else arrives meanwhile, it needs the same again.
+- The task has 8 KB of stack. Change it with `CONFIG_POCKETNIC_CALLBACK_STACK`.
 
 ## Show pictures with LVGL
 

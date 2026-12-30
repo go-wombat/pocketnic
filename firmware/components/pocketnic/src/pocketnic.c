@@ -2,7 +2,8 @@
 // The worker task around pnic_link, and the public API.
 //
 // Three contexts meet here. The NimBLE host task (radio.c) and lwIP (netif.c) only
-// copy data into queues. The worker task owns the link state and does everything else.
+// copy data into queues. The worker task owns the link state and does everything else,
+// except calling the device's own functions (program.c).
 #include "pocketnic.h"
 
 #include <inttypes.h>
@@ -18,10 +19,12 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "pnic_battery.h"
 #include "pnic_card.h"
 #include "pnic_extra.h"
 #include "pnic_netif.h"
 #include "pnic_pace.h"
+#include "pnic_program.h"
 #include "pnic_radio.h"
 #include "pnic_report.h"
 #include "pnic_share.h"
@@ -124,6 +127,8 @@ static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
     if (up && c->session != described) {  // not for a change of the phone's network
         described = c->session;
         pnic_card_session();
+        pnic_battery_session();
+        pnic_program_wake();
         const pnic_extra_t *e = atomic_load(&extra);
         if (e) {
             e->session();
@@ -141,6 +146,7 @@ static void link_message(void *ctx, const uint8_t *data, size_t len)
 {
     pnic_pace_packet(&s.pace, now_ms());  // somebody is using the settings: answer quickly
     pnic_card_receive(data, len);
+    pnic_program_wake();
     const pnic_extra_t *e = atomic_load(&extra);
     if (e) {
         e->receive(data, len);
@@ -212,7 +218,6 @@ static bool receive_one(void)
     case ITEM_CLOSED: pnic_link_disconnected(&s.link); break;
     case ITEM_STOPPED:
         pnic_link_disconnected(&s.link);  // without a link this task makes no BLE calls
-        pnic_share_deliver();             // the last chance: afterwards the card may go away
         xSemaphoreGive(s.parked);
         break;
     }
@@ -247,26 +252,33 @@ static void worker(void *arg)
 {
     bool losses = false, follow_dns = false, message = false;
     while (true) {
-        bool waiting = pnic_radio_connected() && !s.link.up;
+        bool waiting = pnic_radio_connected() && !s.link.up, unseen = pnic_radio_unseen();
         uint32_t quiet = s.link.up ? pnic_pace_wait(&s.pace, now_ms(), pnic_radio_is_slow()) : PACE_FOREVER;
         TickType_t wait = quiet == PACE_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(quiet) + 1;
-        if (waiting || losses || follow_dns || message) {
+        if (waiting || unseen || losses || follow_dns || message) {
             wait = MIN(wait, pdMS_TO_TICKS(1000));
         }
         ulTaskNotifyTake(pdTRUE, s.radio_busy ? pdMS_TO_TICKS(RADIO_RETRY_MS) + 1 : wait);
         if (waiting && !s.link.up) {
             pnic_radio_drop_silent_phone();
         }
+        if (unseen) {
+            pnic_radio_be_seen();
+        }
         s.radio_busy = false;
         bool more;
         do {
             if (pnic_share_moved()) {
                 pnic_pace_open(&s.pace, now_ms());
+                pnic_program_wake();
             }
-            pnic_share_deliver();
             more = receive_one();
             more |= send_one();
-            more |= pnic_card_send(&s.link);
+            if (pnic_card_send(&s.link)) {
+                more = true;
+                pnic_program_wake();  // it may have waited for this
+            }
+            more |= pnic_battery_send(&s.link);
             const pnic_extra_t *e = atomic_load(&extra);
             more |= e && e->send(&s.link);
             pnic_link_poll(&s.link);
@@ -318,6 +330,7 @@ static esp_err_t start(const pocketnic_config_t *config)
     // Nothing uses the card now: without a radio there is no session.
     ESP_RETURN_ON_FALSE(pnic_card_init(config->card), ESP_ERR_INVALID_ARG, TAG,
                         "card: a label, option or limit is missing or wrong, or it is too long");
+    ESP_RETURN_ON_FALSE(pnic_program_start(config->card), ESP_ERR_NO_MEM, TAG, "no memory for the card's functions");
     pnic_share_init(config->card ? &config->card->share : NULL);
     ESP_RETURN_ON_ERROR(pnic_netif_init(config->route_prio), TAG, "interface");
     if (!s.worker) {
@@ -329,6 +342,8 @@ static esp_err_t start(const pocketnic_config_t *config)
 static esp_err_t stop(void)
 {
     ESP_RETURN_ON_FALSE(pnic_radio_running(), ESP_ERR_INVALID_STATE, TAG, "not running");
+    // It would wait for itself.
+    ESP_RETURN_ON_FALSE(!pnic_program_is_caller(), ESP_ERR_INVALID_STATE, TAG, "cannot stop inside on_change or on_share");
     ESP_RETURN_ON_ERROR(pnic_radio_halt(), TAG, "stop");
     // The host task is gone, so this task may write to the queue now. The worker must
     // have left BLE before its memory is freed.
@@ -338,6 +353,7 @@ static esp_err_t stop(void)
         vTaskDelay(1);
     }
     xSemaphoreTake(s.parked, portMAX_DELAY);
+    pnic_program_finish();  // afterwards the card may go away
     return pnic_radio_free();
 }
 
@@ -368,6 +384,13 @@ esp_err_t pocketnic_forget_phone(void)
 void pocketnic_set_value(size_t index, int32_t value)
 {
     if (pnic_card_set_value(index, value) && s.worker) {
+        pnic_worker_wake();
+    }
+}
+
+void pocketnic_set_battery(int percent, bool charging)
+{
+    if (pnic_battery_set(percent, charging, now_ms())) {
         pnic_worker_wake();
     }
 }

@@ -90,6 +90,8 @@ pocketnic_start(&cfg);
 
 This also works in turns with Arduino's `BLEDevice`. The phone's key has its own place in flash, so keys that your code stores or deletes do not affect it.
 
+Not inside `on_change` or `on_share`: there it returns `ESP_ERR_INVALID_STATE`.
+
 The phone stays paired and reconnects by itself. Connections through the phone end when you stop, Wi-Fi keeps working. `stop` also saves energy when the device needs no internet for a while.
 
 ## ESP32-P4

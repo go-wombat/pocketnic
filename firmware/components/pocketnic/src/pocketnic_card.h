@@ -49,9 +49,9 @@ typedef struct {
     bool text;
     uint16_t image_width, image_height;  // the phone shrinks pictures to fit in; 0 for no pictures
     // The longest thing you want, in bytes. PocketNIC needs this much memory while it
-    // arrives. 0 means 2048, or 24576 with pictures.
+    // arrives and until on_share returns. 0 means 2048, or 24576 with pictures.
     size_t max_size;
-    // Runs in PocketNIC's own task: be quick, and leave long work to a task of yours.
+    // May take its time and use the network. One call at a time, together with on_change.
     void (*on_share)(const pocketnic_shared_t *shared);
 } pocketnic_share_t;
 
@@ -65,8 +65,8 @@ typedef struct {
     size_t settings_count;
     // The user changed settings[index]. Return NULL to accept, or a short reason such as
     // "Battery is low", which the app shows while the old value stays. Values are already
-    // checked against the limits. Store what should survive a restart. This runs in
-    // PocketNIC's own task: be quick, and leave long work to a task of yours.
+    // checked against the limits. Store what should survive a restart. The app
+    // waits for the answer, so leave long work to a task of yours.
     const char *(*on_change)(size_t index, int32_t value);
 
     pocketnic_share_t share;

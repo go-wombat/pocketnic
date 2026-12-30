@@ -18,7 +18,7 @@ static struct {
     uint8_t *data;
     size_t have, size;
     uint8_t kind;
-    atomic_bool ready;  // complete: belongs to the worker until it is delivered
+    atomic_bool ready;  // complete: belongs to pnic_share_deliver() until it has taken it
     atomic_bool moved;
 } s;
 
@@ -103,10 +103,10 @@ pnic_share_result_t pnic_share_receive(const uint8_t *pdu, size_t len)
     }
     memcpy(s.data + s.have, p, len);
     s.have += len;
-    atomic_store(&s.moved, true);
     if (s.have == s.size) {
         atomic_store(&s.ready, true);
     }
+    atomic_store(&s.moved, true);  // last: whoever sees it finds the rest done
     return PNIC_SHARE_OK;
 }
 
@@ -119,30 +119,35 @@ void pnic_share_closed(void)
 
 bool pnic_share_moved(void) { return atomic_exchange(&s.moved, false); }
 
-void pnic_share_deliver(void)
+bool pnic_share_deliver(void)
 {
     if (!atomic_load(&s.ready)) {
-        return;
+        return false;
     }
+    uint8_t *data = s.data, kind = s.kind;
+    size_t size = s.size;
+    s.data = NULL;
+    drop();
+    atomic_store(&s.ready, false);  // the next one may arrive while the program works
     pocketnic_shared_t x = {0};
-    if (s.kind == K_IMAGE) {
-        if (s.size > LEN_SIZE) {
-            x.image_width = get16(s.data);
-            x.image_height = get16(s.data + 2);
-            x.image = s.data + LEN_SIZE;
-            x.image_size = s.size - LEN_SIZE;
+    if (kind == K_IMAGE) {
+        if (size > LEN_SIZE) {
+            x.image_width = get16(data);
+            x.image_height = get16(data + 2);
+            x.image = data + LEN_SIZE;
+            x.image_size = size - LEN_SIZE;
         }
-    } else if (s.kind == K_LINK) {
+    } else if (kind == K_LINK) {
         // The link, a zero, then the text if there is one.
-        size_t link = strlen((char *)s.data);
-        x.link = (char *)s.data;
-        x.text = link + 1 < s.size ? (char *)s.data + link + 1 : NULL;
+        size_t link = strlen((char *)data);
+        x.link = (char *)data;
+        x.text = link + 1 < size ? (char *)data + link + 1 : NULL;
     } else {
-        x.text = (char *)s.data;
+        x.text = (char *)data;
     }
     if (x.image || x.link || x.text) {
         s.share->on_share(&x);
     }
-    drop();
-    atomic_store(&s.ready, false);
+    free(data);
+    return true;
 }

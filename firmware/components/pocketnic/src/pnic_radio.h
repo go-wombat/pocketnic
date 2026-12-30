@@ -33,3 +33,7 @@ bool pnic_radio_ask(bool fast);
 void pnic_radio_session_changed(void);
 // Another app or phone must not be able to occupy the board by just connecting.
 void pnic_radio_drop_silent_phone(void);
+// Phones cannot find the board, because advertising did not start or was ended.
+bool pnic_radio_unseen(void);
+// Tries again. Call it about once a second meanwhile.
+void pnic_radio_be_seen(void);

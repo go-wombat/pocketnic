@@ -75,6 +75,7 @@ static struct {
     atomic_bool running;  // from pnic_radio_start() to pnic_radio_halt()
     atomic_bool paired;
     atomic_bool secure;  // the current connection may carry data
+    atomic_bool unseen;  // advertising should run, but does not
     atomic_uint_fast16_t conn, interval, latency;
     atomic_uint_fast32_t idle_since;  // tick when a central connected or lost its session
 } s = {.conn = BLE_HS_CONN_HANDLE_NONE};
@@ -243,8 +244,20 @@ static void advertise(bool fast)
     if (rc == 0) {
         rc = ble_gap_adv_start(s.own_addr_type, NULL, fast ? 30000 : BLE_HS_FOREVER, &params, on_gap, NULL);
     }
-    if (rc != 0) {
-        ESP_LOGE(TAG, "advertising failed, rc=%d", rc);
+    bool failed = rc != 0 && rc != BLE_HS_EALREADY;
+    if (atomic_exchange(&s.unseen, failed) != failed) {
+        ESP_LOGW(TAG, "advertising %s, rc=%d", failed ? "failed, trying again" : "works again", rc);
+        pnic_worker_wake();
+    }
+}
+
+// While connected, and after a stop, it should not run.
+bool pnic_radio_unseen(void) { return atomic_load(&s.unseen) && atomic_load(&s.running) && !pnic_radio_connected(); }
+
+void pnic_radio_be_seen(void)
+{
+    if (pnic_radio_unseen() && ble_hs_synced()) {  // on_disconnect() and on_sync() advertise by themselves
+        advertise(true);
     }
 }
 
@@ -288,6 +301,7 @@ static void on_connect(uint16_t conn)
     atomic_store(&s.idle_since, xTaskGetTickCount());
     atomic_store(&s.secure, !SECURE);
     atomic_store(&s.conn, conn);
+    atomic_store(&s.unseen, false);
     pnic_worker_wake();
     note_interval(conn);
     // Requests only; the phone decides.
@@ -324,6 +338,9 @@ static int on_gap(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ADV_COMPLETE:
         if (event->adv_complete.reason == BLE_HS_ETIMEOUT) {
             advertise(false);
+        } else if (event->adv_complete.reason != 0) {  // 0: a phone has connected
+            atomic_store(&s.unseen, true);
+            pnic_worker_wake();
         }
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
@@ -443,6 +460,7 @@ esp_err_t pnic_radio_start(const char *name)
     }
     s.name = name;
     atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
+    atomic_store(&s.unseen, false);
     atomic_store(&s.running, true);  // the BLE host may be ready before start_ble() returns
     esp_err_t err = start_ble();
     if (err != ESP_OK) {
