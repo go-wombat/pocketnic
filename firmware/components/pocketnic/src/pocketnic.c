@@ -94,12 +94,18 @@ static void adjust_timing(void)
 
 // ---- Optional parts ---------------------------------------------------------------------
 
-static const pnic_extra_t *_Atomic extra;
+static const pnic_extra_t *_Atomic extras[2];  // Wi-Fi and time
+#define EXTRAS (sizeof(extras) / sizeof(extras[0]))
 
 void pnic_extra_set(const pnic_extra_t *e)
 {
     e->session();
-    atomic_store(&extra, e);
+    for (size_t i = 0; i < EXTRAS; i++) {
+        const pnic_extra_t *none = NULL;
+        if (atomic_compare_exchange_strong(&extras[i], &none, e) || none == e) {
+            break;
+        }
+    }
     if (s.worker) {
         pnic_worker_wake();
     }
@@ -129,9 +135,11 @@ static void link_state(void *ctx, bool up, const pnic_config_t *c, int reason)
         pnic_card_session();
         pnic_battery_session();
         pnic_program_wake();
-        const pnic_extra_t *e = atomic_load(&extra);
-        if (e) {
-            e->session();
+        for (size_t i = 0; i < EXTRAS; i++) {
+            const pnic_extra_t *e = atomic_load(&extras[i]);
+            if (e) {
+                e->session();
+            }
         }
     }
     ESP_LOGI(TAG, "session %s, phone %s, reason %d", up ? "up" : "down", c->upstream ? "online" : "offline", reason);
@@ -147,9 +155,11 @@ static void link_message(void *ctx, const uint8_t *data, size_t len)
     pnic_pace_packet(&s.pace, now_ms());  // somebody is using the settings: answer quickly
     pnic_card_receive(data, len);
     pnic_program_wake();
-    const pnic_extra_t *e = atomic_load(&extra);
-    if (e) {
-        e->receive(data, len);
+    for (size_t i = 0; i < EXTRAS; i++) {
+        const pnic_extra_t *e = atomic_load(&extras[i]);
+        if (e) {
+            e->receive(data, len);
+        }
     }
 }
 
@@ -279,8 +289,10 @@ static void worker(void *arg)
                 pnic_program_wake();  // it may have waited for this
             }
             more |= pnic_battery_send(&s.link);
-            const pnic_extra_t *e = atomic_load(&extra);
-            more |= e && e->send(&s.link);
+            for (size_t i = 0; i < EXTRAS; i++) {
+                const pnic_extra_t *e = atomic_load(&extras[i]);
+                more |= e && e->send(&s.link);
+            }
             pnic_link_poll(&s.link);
             // Between packets, so that a report never delays one that is already going out.
             if (pnic_link_tx_idle(&s.link)) {

@@ -95,7 +95,9 @@ PocketNIC keeps `settings[].value` up to date, but does not store it. That is wh
 pocketnic_set_battery(76, false);  // percent, charging
 ```
 
-The app shows it next to the device's name. How to measure it depends on your board. Call this as often as you like, for example once a minute: PocketNIC sends only changes. A device that never calls it has no battery in the app.
+The app shows it next to the device's name. How to measure it depends on your board. Call this as often as you like, for example once a minute: PocketNIC sends only changes. It works without a card too. A device that never calls it has no battery in the app.
+
+## More
 
 To receive links and pictures from other apps, see [Share from the phone](sharing.md).
 

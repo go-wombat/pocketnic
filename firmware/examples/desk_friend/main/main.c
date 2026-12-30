@@ -26,11 +26,12 @@
 #include "nvs_flash.h"
 #include "pocketnic.h"
 #include "pocketnic_http.h"
+#include "pocketnic_time.h"
 #include "pocketnic_wifi.h"
 
 #define SETUP_LINK "pocketnic://setup?v=1&name=Pixel&kind=pet&color=2FA8FF"
 #define LINE_URL "https://api.github.com/zen"
-#define TIME_ZONE "CET-1CEST,M3.5.0,M10.5.0/3"
+#define TIME_ZONE "CET-1CEST,M3.5.0,M10.5.0/3"  // until the phone knows better
 #define BUTTON GPIO_NUM_9  // BOOT, low while pressed
 
 enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600, PICTURE_MS = 60000, PICTURE_MAX = 20 * 1024 };
@@ -117,6 +118,7 @@ static void fetch_task(void *arg)
             continue;
         }
         fetching = true;
+        has_time = has_time || time(NULL) > 1735689600;  // the phone may have set it
         if (!has_time) {  // certificates are checked against the date
             esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             esp_netif_sntp_init(&cfg);
@@ -294,6 +296,7 @@ void app_main(void)
     pocketnic_config_t cfg = POCKETNIC_CONFIG_DEFAULT();
     cfg.card = &card;
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
+    ESP_ERROR_CHECK(pocketnic_time_start());  // the phone sets the clock
     ESP_ERROR_CHECK(pocketnic_wifi_start());  // the user chooses the network in the app
 
     gpio_config_t pin = {.pin_bit_mask = 1ULL << BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};

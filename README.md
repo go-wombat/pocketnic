@@ -102,7 +102,7 @@ You need ESP-IDF 6.0, or 5.5.5 and newer, and an ESP32-S3, C5 or C6. PSRAM is no
    }
    ```
 
-Set the clock with SNTP before your first TLS connection if you check certificate dates. The [example](firmware/examples/client_suite/main/main.c) shows how.
+Set the clock before your first TLS connection if you check certificate dates: let the [phone set it](docs/clock.md), or use SNTP as in the [example](firmware/examples/client_suite/main/main.c).
 
 ## Documentation
 
@@ -112,6 +112,7 @@ Set the clock with SNTP before your first TLS connection if you check certificat
 | [Settings in the app](docs/settings.md) | give your device a name, a look, a battery level and its own settings page, without writing an app |
 | [Share from the phone](docs/sharing.md) | receive links, texts and pictures from the share menu of any app |
 | [Wi-Fi](docs/wifi.md) | use Wi-Fi and the phone together, let the user choose the network in the app |
+| [Clock](docs/clock.md) | the phone sets the time and the time zone |
 | [Switch your project from Wi-Fi](docs/switch-from-wifi.md) | what to change in a Wi-Fi project |
 
 ## Voice chat with AI
