@@ -111,11 +111,11 @@ Set the clock with SNTP before your first TLS connection if you check certificat
 | [Use the driver](docs/driver.md) | open connections, battery, errors, changing the phone, ESP32-P4, Arduino |
 | [Settings in the app](docs/settings.md) | give your device a name, a look and its own settings page, without writing an app |
 | [Wi-Fi](docs/wifi.md) | use Wi-Fi and the phone together, let the user choose the network in the app |
-| [Switch your project from Wi-Fi](docs/switch-from-wifi.md) | what to change in a Wi-Fi project, and which libraries work |
+| [Switch your project from Wi-Fi](docs/switch-from-wifi.md) | what to change in a Wi-Fi project |
 
 ## Voice chat with AI
 
-OpenAI's voice library for ESP32, [openai-live-esp32](https://github.com/openai/openai-live-esp32), works through PocketNIC. We tested it with a live conversation.
+OpenAI's voice library for ESP32, [openai-live-esp32](https://github.com/openai/openai-live-esp32), works through PocketNIC.
 
 1. Use [this copy](https://github.com/inlanger/openai-live-esp32/tree/fix/default-network-interface) of the library. The original supports only Wi-Fi until OpenAI accepts [our fix](https://github.com/openai/openai-live-esp32/pull/69).
 2. In `sdkconfig.defaults`, add the line below. Without it the board rejects OpenAI's certificate.

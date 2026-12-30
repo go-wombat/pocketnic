@@ -46,8 +46,6 @@ The board then opens a connection to that server now and then. After 3 failures 
 
 For a device without a screen or keys. One line, and the app shows a "Wi-Fi" row on the page of your device:
 
-> Not in the TestFlight app yet. It comes with the next version.
-
 ```c
 #include "pocketnic_wifi.h"
 

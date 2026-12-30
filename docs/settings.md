@@ -2,8 +2,6 @@
 
 Describe your device in C, and the app shows it: name, picture, colour and a page with its settings. You write no app and no web page. Everything here is optional.
 
-> Not in the TestFlight app yet. It comes with the next version.
-
 ## 1. Describe the settings
 
 ```c

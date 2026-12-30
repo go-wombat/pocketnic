@@ -1,6 +1,6 @@
 # Switch your project from Wi-Fi
 
-Your HTTP, WebSocket, MQTT, SNTP and socket code stays as it is. Only the network start changes.
+Your HTTP, WebSocket, MQTT, SNTP and socket code stays as it is, with the same libraries: `esp_http_client`, `esp_websocket_client`, `espressif/mqtt` and others that use lwIP sockets. Only the network start changes.
 
 ## What changes
 
@@ -33,16 +33,3 @@ To keep Wi-Fi as well, only add the `+` lines. Also add the dependency and the s
 | accepts connections, uses mDNS or talks to devices at home | this does not work through the phone |
 
 "Interface up" means that the phone is connected and has a network. It does not mean that your server answers, so keep handling errors.
-
-## Tested libraries
-
-On real boards, ESP-IDF 6.0.2, unmodified released libraries, encrypted link to an iPhone with iOS 27.3. "-" means not tested.
-
-| Library | Through the phone | Phone locked, 15 min of silence before | After the board restarted | Wi-Fi with internet |
-|---|---|---|---|---|
-| `esp_http_client` (IDF 6.0.2), GET and POST | yes | yes, GET | yes | yes |
-| `esp_websocket_client` 1.9.0 | yes | yes, new connection | yes | yes |
-| `espressif/mqtt` 1.2.0 | yes | yes, new connection | yes | yes |
-| SNTP (lwIP) | yes | - | yes | - |
-
-Arduino: not tested.
