@@ -97,6 +97,8 @@ pocketnic_set_battery(76, false);  // percent, charging
 
 The app shows it next to the device's name. How to measure it depends on your board. Call this as often as you like, for example once a minute: PocketNIC sends only changes. It works without a card too. A device that never calls it has no battery in the app.
 
+The phone also shows a notification when the battery falls to 20%. The user can choose another level or switch it off on the device's page. Your firmware needs nothing else for that.
+
 ## More
 
 To receive links and pictures from other apps, see [Share from the phone](sharing.md).
