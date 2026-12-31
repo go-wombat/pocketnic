@@ -162,8 +162,11 @@ static int write_item(int type, const union ble_store_value *value)
         for (int k = 0; i < 0 && k < SUBSCRIPTIONS; k++) {
             i = o.subscriptions[k].handle ? -1 : k;
         }
-        if (i < 0) {  // from older firmware with other handles: the oldest goes
-            memmove(&o.subscriptions[0], &o.subscriptions[1], (SUBSCRIPTIONS - 1) * sizeof(o.subscriptions[0]));
+        if (i < 0) {  // from older firmware with other handles: the oldest goes, but not "services have changed"
+            uint16_t changed = 0;
+            ble_gatts_find_chr(BLE_UUID16_DECLARE(0x1801), BLE_UUID16_DECLARE(0x2a05), NULL, &changed);
+            int k = o.subscriptions[0].handle == changed;
+            memmove(&o.subscriptions[k], &o.subscriptions[k + 1], (SUBSCRIPTIONS - 1 - k) * sizeof(o.subscriptions[0]));
             i = SUBSCRIPTIONS - 1;
         }
         if (o.subscriptions[i].handle == v->chr_val_handle && o.subscriptions[i].flags == v->flags &&

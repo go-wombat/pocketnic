@@ -104,12 +104,13 @@ static void adjust_timing(void)
 
 // ---- Optional parts ---------------------------------------------------------------------
 
-static const pnic_extra_t *_Atomic extras[7];  // health, Wi-Fi, time, notifications, sensors, questions and speech
+static const pnic_extra_t *_Atomic extras[12];  // more than there are parts: grep pnic_extra_add
 #define EXTRAS (sizeof(extras) / sizeof(extras[0]))
 
 void pnic_extra_add(const pnic_extra_t *e)
 {
-    for (size_t i = 0; i < EXTRAS; i++) {
+    size_t i;
+    for (i = 0; i < EXTRAS; i++) {
         const pnic_extra_t *none = NULL;
         if (atomic_load(&extras[i]) == e) {
             break;
@@ -120,6 +121,9 @@ void pnic_extra_add(const pnic_extra_t *e)
                 break;
             }
         }
+    }
+    if (i == EXTRAS) {
+        ESP_LOGE(TAG, "too many optional parts, make `extras` larger");
     }
     if (s.worker) {
         pnic_worker_wake();
