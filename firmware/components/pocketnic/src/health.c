@@ -48,7 +48,7 @@ static void on_message(const uint8_t *m, size_t len) { due |= len == 1 && m[0] =
 
 static bool on_send(pnic_link_t *link)
 {
-    static uint8_t out[1 + 6 * 4 + 1];  // must stay until the phone has it
+    static uint8_t out[1 + 6 * 4 + 1 + 4];  // must stay until the phone has it
     if (!due || !link->up || !link->cfg.messages || !pnic_message_idle(&link->message)) {
         return false;
     }
@@ -60,7 +60,9 @@ static bool on_send(pnic_link_t *link)
     };
     out[0] = M_HEALTH;
     memcpy(out + 1, values, sizeof(values));  // all our chips are little-endian
-    out[sizeof(out) - 1] = (uint8_t)temperature();
+    out[1 + sizeof(values)] = (uint8_t)temperature();
+    const uint32_t total = heap_caps_get_total_size(inside);
+    memcpy(out + 1 + sizeof(values) + 1, &total, sizeof(total));
     return pnic_message_start(&link->message, out, sizeof(out));
 }
 
