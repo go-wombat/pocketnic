@@ -45,6 +45,8 @@ your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 - reconnecting by itself after the board restarts
 - one owner: the board pairs with one phone and refuses others
 
+AI, voice, notifications, sensors, Wi-Fi setup and the clock are optional: what you do not call is not built into your firmware.
+
 ## Privacy
 
 HTTPS, WSS and MQTT over TLS are encrypted between your board and the server. The phone passes the data on but cannot read it. It can see which servers the board talks to, and it can read anything you send without TLS.
