@@ -55,6 +55,7 @@ static struct {
     uint32_t message_since;
     bool radio_busy;
     atomic_uint_fast32_t rx_full;
+    atomic_bool hurry;
 } s;
 
 // ---- Inbox -----------------------------------------------------------------------
@@ -64,6 +65,12 @@ void pnic_worker_wake(void)
     if (s.worker) {
         xTaskNotifyGive(s.worker);
     }
+}
+
+void pnic_worker_hurry(void)
+{
+    atomic_store(&s.hurry, true);
+    pnic_worker_wake();
 }
 
 bool pnic_worker_post(const uint8_t *item, size_t len)
@@ -96,7 +103,7 @@ static void adjust_timing(void)
 
 // ---- Optional parts ---------------------------------------------------------------------
 
-static const pnic_extra_t *_Atomic extras[5];  // health, Wi-Fi, time, notifications and sensors
+static const pnic_extra_t *_Atomic extras[7];  // health, Wi-Fi, time, notifications, sensors, questions and speech
 #define EXTRAS (sizeof(extras) / sizeof(extras[0]))
 
 void pnic_extra_add(const pnic_extra_t *e)
@@ -296,6 +303,9 @@ static void worker(void *arg)
         s.radio_busy = false;
         bool more;
         do {
+            if (atomic_exchange(&s.hurry, false)) {
+                pnic_pace_open(&s.pace, now_ms());
+            }
             if (pnic_share_moved()) {
                 pnic_pace_open(&s.pace, now_ms());
                 pnic_program_wake();

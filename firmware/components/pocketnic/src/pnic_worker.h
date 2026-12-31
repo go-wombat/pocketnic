@@ -15,3 +15,5 @@ enum { PNIC_PDU_MAX = 244 };  // fills one LE data packet: 251 - 4 (L2CAP) - 3 (
 // the item does not fit. Data leaves some room for connection events.
 bool pnic_worker_post(const uint8_t *item, size_t len);
 void pnic_worker_wake(void);
+// The same, and much is about to come from the phone: use the fast timing.
+void pnic_worker_hurry(void);

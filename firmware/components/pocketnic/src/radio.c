@@ -21,6 +21,7 @@
 #include "pnic_owner.h"
 #include "pnic_report.h"
 #include "pnic_share.h"
+#include "pnic_voice.h"
 #include "pnic_worker.h"
 
 #if CONFIG_POCKETNIC_INSECURE_NO_PAIRING
@@ -148,6 +149,10 @@ static uint8_t att_payload(uint16_t conn)
     return mtu < 3 ? 0 : mtu - 3 > PDU_MAX ? PDU_MAX : mtu - 3;
 }
 
+static void (*_Atomic on_voice)(const uint8_t *pdu, size_t len);
+
+void pnic_radio_on_voice(void (*take)(const uint8_t *pdu, size_t len)) { atomic_store(&on_voice, take); }
+
 static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
@@ -167,6 +172,10 @@ static int on_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *
         int result = pnic_share_receive(item + 1, len);
         pnic_worker_wake();
         return result;
+    }
+    if (atomic_load(&on_voice) && pnic_voice_owns(item + 1, len)) {
+        atomic_load(&on_voice)(item + 1, len);
+        return 0;
     }
     pnic_worker_post(item, len + 1);  // if it is lost, the link sees a gap and drops the packet
     return 0;

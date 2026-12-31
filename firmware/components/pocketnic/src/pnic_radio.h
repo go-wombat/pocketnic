@@ -21,6 +21,9 @@ bool pnic_radio_running(void);
 esp_err_t pnic_radio_forget(void);
 void pnic_radio_status(pocketnic_status_t *out);
 
+// Speech from the phone goes past the worker. `take` runs in the Bluetooth task.
+void pnic_radio_on_voice(void (*take)(const uint8_t *pdu, size_t len));
+
 // ---- Worker task ----
 
 bool pnic_radio_connected(void);

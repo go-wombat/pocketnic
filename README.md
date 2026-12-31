@@ -34,6 +34,7 @@ your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ## What works
 
 - live voice chat with AI, see [below](#voice-chat-with-ai)
+- answers, chats and speech from the AI and the voices inside the iPhone, without a server or an API key, see [Use the iPhone's AI and voice](docs/questions.md)
 - your own settings page in the app, without writing an app, see [Settings in the app](docs/settings.md)
 - notifications from your device on the phone, without a server, see [Notifications](docs/notifications.md)
 - temperature, humidity or anything else your device measures, shown in the app, see [Sensors](docs/sensors.md)
@@ -111,6 +112,7 @@ Set the clock before your first TLS connection if you check certificate dates: l
 | | |
 |---|---|
 | [Use the driver](docs/driver.md) | open connections, battery, errors, changing the phone, ESP32-P4, Arduino |
+| [Use the iPhone's AI and voice](docs/questions.md) | ask the language model of the phone, keep chats, speak |
 | [Settings in the app](docs/settings.md) | give your device a name, a look, a battery level and its own settings page, without writing an app |
 | [Share from the phone](docs/sharing.md) | receive links, texts and pictures from the share menu of any app |
 | [Wi-Fi](docs/wifi.md) | use Wi-Fi and the phone together, let the user choose the network in the app |

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// A small friend for the desk: it shows the time and a line from the internet,
+// A small friend for the desk: it shows the time and a line that the AI inside the
+// iPhone thinks up, or one from the internet if that is not possible,
 // and its face shows whether it is online: through the phone, or at home over Wi-Fi.
 //
 // Unpaired, it shows its setup code: scan it with the iPhone's camera.
@@ -25,6 +26,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "pocketnic.h"
+#include "pocketnic_ai.h"
 #include "pocketnic_http.h"
 #include "pocketnic_time.h"
 #include "pocketnic_wifi.h"
@@ -43,7 +45,7 @@ static pocketnic_setting_t settings[SETTINGS_COUNT] = {
     [COLOR] = {.type = POCKETNIC_CHOICE, .group = "Look", .label = "Colour", .options = "Blue|Orange|Green"},
     [LIGHT] = {.type = POCKETNIC_NUMBER, .group = "Look", .label = "Brightness", .value = 100, .min = 10, .max = 100, .step = 5, .unit = "%"},
     [CLOCK_24H] = {.type = POCKETNIC_SWITCH, .group = "Clock", .label = "24-hour time", .value = 1},
-    [NEW_LINE] = {.type = POCKETNIC_BUTTON, .group = "Line from the internet", .label = "Another one", .options = "Fetch"},
+    [NEW_LINE] = {.type = POCKETNIC_BUTTON, .group = "What it says", .label = "Another one", .options = "Think"},
     [REMIND] = {.type = POCKETNIC_BUTTON, .group = "Notifications", .label = "Say hello in 10 seconds", .options = "Start"},
 };
 
@@ -109,6 +111,32 @@ static bool fetch_line(void)
     return false;
 }
 
+// The AI inside the iPhone. It knows nothing but what we tell it.
+static bool think_line(void)
+{
+    pocketnic_status_t s;
+    pocketnic_get_status(&s);
+    if (!s.up) {
+        return false;
+    }
+    char now[32], question[96], text[80];
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    strftime(now, sizeof(now), "%A, %H:%M", &tm);
+    snprintf(question, sizeof(question), "It is %s. Say something to your owner in one short sentence.", now);
+    pocketnic_ai_settings_t pixel = {.system_prompt = "You are Pixel, a small and witty robot who lives on a desk.", .temperature = 1};
+    esp_err_t err = pocketnic_ask(question, &pixel, text, sizeof(text), NULL);
+    printf("THOUGHT,%s,%s\n", esp_err_to_name(err), text);
+    if (err != ESP_OK) {
+        return false;
+    }
+    lvgl_port_lock(0);
+    strlcpy(line, text, sizeof(line));
+    lvgl_port_unlock();
+    return true;
+}
+
 // Waits for the network or the button, then goes online.
 static void fetch_task(void *arg)
 {
@@ -129,7 +157,7 @@ static void fetch_task(void *arg)
                 pocketnic_report(true, "No time from pool.ntp.org");
             }
         }
-        bool ok = has_time && fetch_line();
+        bool ok = has_time && (think_line() || fetch_line());
         fetching = false;
         if (!ok) {
             vTaskDelay(pdMS_TO_TICKS(30000));
