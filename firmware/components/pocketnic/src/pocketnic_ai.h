@@ -5,7 +5,6 @@
 // on_change or on_share. They also wait for a phone that is out of reach, until the time is
 // up. They work without internet.
 #pragma once
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
@@ -16,16 +15,12 @@
 extern "C" {
 #endif
 
-// How the model answers. Everything is optional: 0 and NULL leave it to the phone.
+// How the model answers. It gets your texts as they are, nothing is added. Everything is
+// optional: 0 and NULL leave it to the model.
 typedef struct {
     // Who answers and how, such as "You are a cook. Suggest simple dishes." The model obeys it
     // more than the question, so put what a person has typed or said into the question.
     const char *system_prompt;
-    // Language of the answer, such as "de-DE". NULL: the language of the question.
-    const char *language;
-    // PocketNIC adds a few rules to the system prompt: the language, plain
-    // text, and a length that fits into your buffer. true: your prompt goes out as it is.
-    bool only_system_prompt;
     // The only possible answers, separated by "|", such as "happy|sad|sleepy".
     const char *choices;
     float temperature;    // up to 1. Lower is more predictable
@@ -44,8 +39,8 @@ typedef struct {
 // ESP_ERR_INVALID_ARG    a text is missing or too long
 // ESP_FAIL               the model did not want to answer, or does not know the language
 
-// A single question. `answer` receives UTF-8 text that fits into `size` bytes, or "" after
-// an error. All texts together may have 1500 bytes. `settings` may
+// A single question. `answer` receives UTF-8 text, cut if it is longer than `size` bytes, or
+// "" after an error. All texts together may have 1500 bytes. `settings` may
 // be NULL.
 //
 // With `chat` the question becomes a chat: it receives the number, and pocketnic_chat_say()
@@ -61,13 +56,10 @@ typedef struct {
     char title[48];  // how it began
 } pocketnic_chat_info_t;
 
-// Starts an empty chat and gives you its number. To begin with a question, use pocketnic_ask().
-esp_err_t pocketnic_chat_new(uint32_t *chat);
-
 // Like pocketnic_ask(), but the model knows what was said in this chat before.
 esp_err_t pocketnic_chat_say(uint32_t chat, const char *text, const pocketnic_ai_settings_t *settings, char *answer, size_t size);
 
-// Lists up to `most` chats, the newest first. One in which nothing was said yet is left out.
+// Lists up to `most` chats, the newest first.
 esp_err_t pocketnic_chat_list(pocketnic_chat_info_t *list, size_t most, size_t *count);
 
 // Reads what was said. `back` is 0 for the last question and its answer, 1 for the ones

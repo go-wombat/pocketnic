@@ -8,16 +8,16 @@
 
 enum { ASK_TEXTS_MAX = 1500, ASK_HEAD = 9, ASK_FIELD_HEAD = 3 };
 
-typedef enum { REQ_ASK, REQ_NEW, REQ_SAY, REQ_LIST, REQ_READ, REQ_DELETE, REQ_SPEAK } pnic_request_kind_t;
-typedef enum { FIELD_SYSTEM_PROMPT = 1, FIELD_CHOICES, FIELD_TEMPERATURE, FIELD_TOP_P, FIELD_TOP_K, FIELD_MAX_TOKENS, FIELD_ONLY_SYSTEM_PROMPT,
-               FIELD_LANGUAGE, FIELD_VOICE, FIELD_SPEED, FIELD_PITCH, FIELD_VOLUME, FIELD_SAMPLE_RATE } pnic_field_tag_t;
+typedef enum { REQ_ASK, REQ_SAY, REQ_LIST, REQ_READ, REQ_DELETE, REQ_SPEAK } pnic_request_kind_t;
+typedef enum { FIELD_SYSTEM_PROMPT = 1, FIELD_CHOICES, FIELD_TEMPERATURE, FIELD_TOP_P, FIELD_TOP_K, FIELD_MAX_TOKENS,
+               FIELD_LANGUAGE, FIELD_VOICE, FIELD_SPEED, FIELD_PITCH, FIELD_SAMPLE_RATE } pnic_field_tag_t;
 typedef enum { ASK_MORE, ASK_DONE, ASK_NO_MODEL, ASK_NOT_ALLOWED, ASK_LATER, ASK_REFUSED, ASK_NOT_FOUND, ASK_NOT_OURS } pnic_ask_result_t;
 
 typedef struct {
     pnic_request_kind_t kind;
     uint8_t arguments[8];  // what they mean depends on the kind
     size_t arguments_len;
-    struct { pnic_field_tag_t tag; const void *data; size_t len; } fields[8];
+    struct { pnic_field_tag_t tag; const void *data; size_t len; } fields[6];
     size_t field_count;
     const char *text;  // REQ_ASK, REQ_SAY and REQ_SPEAK
 } pnic_request_t;

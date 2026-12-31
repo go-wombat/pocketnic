@@ -124,8 +124,8 @@ static bool think_line(void)
     struct tm tm;
     localtime_r(&t, &tm);
     strftime(now, sizeof(now), "%A, %H:%M", &tm);
-    snprintf(question, sizeof(question), "It is %s. Say something to your owner in one short sentence.", now);
-    pocketnic_ai_settings_t pixel = {.system_prompt = "You are Pixel, a small and witty robot who lives on a desk.", .temperature = 1};
+    snprintf(question, sizeof(question), "It is %s. Say something to your owner in at most eight words.", now);
+    pocketnic_ai_settings_t pixel = {.system_prompt = "You are Pixel, a small and witty robot who lives on a desk. Plain text, no emoji.", .temperature = 1};
     esp_err_t err = pocketnic_ask(question, &pixel, text, sizeof(text), NULL);
     printf("THOUGHT,%s,%s\n", esp_err_to_name(err), text);
     if (err != ESP_OK) {

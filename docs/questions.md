@@ -4,7 +4,7 @@ Your device can ask the language model inside the iPhone, keep chats with it, an
 
 | Header | Functions |
 |---|---|
-| `pocketnic_ai.h` | `pocketnic_ask()`, `pocketnic_chat_new()`, `pocketnic_chat_say()`, `pocketnic_chat_list()`, `pocketnic_chat_read()`, `pocketnic_chat_delete()` |
+| `pocketnic_ai.h` | `pocketnic_ask()`, `pocketnic_chat_say()`, `pocketnic_chat_list()`, `pocketnic_chat_read()`, `pocketnic_chat_delete()` |
 | `pocketnic_voice.h` | `pocketnic_say()` |
 
 All of them wait for the phone, usually a few seconds. Call them from a task of your own, or from `on_change` or `on_share`.
@@ -20,13 +20,13 @@ if (pocketnic_ask("Say good morning in one short sentence", NULL, answer, sizeof
 }
 ```
 
-The phone knows the size of your buffer and keeps the answer short enough.
+The model gets your texts as they are, nothing is added. Say in them how long the answer should be and in which language, such as "You MUST respond in German." What does not fit into your buffer is cut off.
 
 ## Settings
 
 ```c
 pocketnic_ai_settings_t cat = {
-    .system_prompt = "You are a grumpy cat who lives in a keychain.",
+    .system_prompt = "You are a grumpy cat who lives in a keychain. Answer in one short sentence.",
     .temperature = 0.8f,
 };
 pocketnic_ask("Your owner is home again. What do you say?", &cat, answer, sizeof(answer), NULL);
@@ -35,8 +35,6 @@ pocketnic_ask("Your owner is home again. What do you say?", &cat, answer, sizeof
 | Field | Meaning |
 |---|---|
 | `system_prompt` | who the model is and how it should answer. Put what a person has typed or said into the question, not here |
-| `language` | language of the answer, such as `"de-DE"`. The language of the question if you leave it out |
-| `only_system_prompt` | the model gets nothing but your system prompt. Otherwise the app adds the language, the length and plain text |
 | `choices` | the only possible answers, such as `"happy\|sad\|sleepy"` |
 | `temperature` | 0 to 1, higher is more varied |
 | `top_p`, `top_k` | how many of the likely words the model picks from. `top_k = 1` always takes the most likely one |
@@ -65,8 +63,6 @@ uint32_t chat;
 pocketnic_ask("What can I cook with eggs?", NULL, answer, sizeof(answer), &chat);
 pocketnic_chat_say(chat, "And without milk?", NULL, answer, sizeof(answer));
 ```
-
-`pocketnic_chat_new(&chat)` starts an empty one.
 
 Show the chats, the newest first. The title is the first question:
 
@@ -118,7 +114,6 @@ pocketnic_say("Mind the gap.", &voice, play, NULL);
 | `language` | such as `"en-US"`. The phone finds it out from the text if you leave it out |
 | `voice` | name of a voice on the phone, such as `"Samantha"` |
 | `speed`, `pitch` | 1 is normal, 0.5 to 2 |
-| `volume` | up to 1 |
 | `sample_rate` | 8000 to 24000 |
 
 To speak an answer, pass it on: `pocketnic_say(answer, NULL, play, NULL)`.

@@ -139,8 +139,8 @@ esp_err_t pocketnic_say(const char *text, const pocketnic_voice_t *voice, pocket
     pnic_request_text(&r, FIELD_LANGUAGE, v.language);
     pnic_request_text(&r, FIELD_VOICE, v.voice);
     // All our chips are little-endian.
-    const struct { pnic_field_tag_t tag; const float *value; } floats[] = {{FIELD_SPEED, &v.speed}, {FIELD_PITCH, &v.pitch}, {FIELD_VOLUME, &v.volume}};
-    for (size_t i = 0; i < 3; i++) {
+    const struct { pnic_field_tag_t tag; const float *value; } floats[] = {{FIELD_SPEED, &v.speed}, {FIELD_PITCH, &v.pitch}};
+    for (size_t i = 0; i < 2; i++) {
         if (*floats[i].value > 0) {
             pnic_request_field(&r, floats[i].tag, floats[i].value, sizeof(float));
         }

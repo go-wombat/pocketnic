@@ -150,7 +150,6 @@ static esp_err_t ask_model(pnic_request_t *r, const pocketnic_ai_settings_t *set
     ESP_RETURN_ON_FALSE(out && size > 1, ESP_ERR_INVALID_ARG, TAG, "no room for the answer");
     pnic_request_text(r, FIELD_SYSTEM_PROMPT, o.system_prompt);
     pnic_request_text(r, FIELD_CHOICES, o.choices);
-    pnic_request_text(r, FIELD_LANGUAGE, o.language);
     // All our chips are little-endian.
     if (o.temperature > 0) {
         pnic_request_field(r, FIELD_TEMPERATURE, &o.temperature, sizeof(o.temperature));
@@ -163,9 +162,6 @@ static esp_err_t ask_model(pnic_request_t *r, const pocketnic_ai_settings_t *set
     }
     if (o.max_tokens) {
         pnic_request_field(r, FIELD_MAX_TOKENS, &o.max_tokens, sizeof(o.max_tokens));
-    }
-    if (o.only_system_prompt) {
-        pnic_request_field(r, FIELD_ONLY_SYSTEM_PROMPT, NULL, 0);
     }
     size_t len;
     esp_err_t err = pnic_ask(r, o.timeout_ms, out, size - 1, &len);
@@ -202,20 +198,6 @@ esp_err_t pocketnic_chat_say(uint32_t chat, const char *text, const pocketnic_ai
     pnic_request_t r = {.kind = REQ_SAY, .text = text};
     pnic_request_number(&r, chat, 4);
     return ask_model(&r, settings, out, size);
-}
-
-esp_err_t pocketnic_chat_new(uint32_t *chat)
-{
-    ESP_RETURN_ON_FALSE(chat, ESP_ERR_INVALID_ARG, TAG, "no place for the number");
-    uint8_t id[4];
-    size_t len;
-    *chat = 0;
-    esp_err_t err = pnic_ask(&(pnic_request_t){.kind = REQ_NEW}, 0, id, sizeof(id), &len);
-    if (err == ESP_OK && len != sizeof(id)) {
-        return ESP_FAIL;
-    }
-    *chat = err == ESP_OK ? number_at(id) : 0;
-    return err;
 }
 
 esp_err_t pocketnic_chat_list(pocketnic_chat_info_t *list, size_t most, size_t *count)

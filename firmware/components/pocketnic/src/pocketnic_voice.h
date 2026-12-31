@@ -17,7 +17,6 @@ typedef struct {
     const char *voice;      // name of a voice on the phone, such as "Samantha"
     float speed;            // 1 is normal, 0.5 to 2
     float pitch;            // 1 is normal, 0.5 to 2
-    float volume;           // up to 1
     uint16_t sample_rate;   // 8000 to 24000, 16000 if 0
     uint32_t timeout_ms;    // how long to wait for the phone, 30 seconds if 0
 } pocketnic_voice_t;
