@@ -4,18 +4,17 @@
 #include <math.h>
 #include <string.h>
 
-enum { M_SENSORS = 9, PAUSE_MS = 60000 };
+enum { M_SENSORS = 9 };
 
 static struct {
     struct { float value; char name[SENSOR_NAME_MAX + 1], unit[SENSOR_UNIT_MAX + 1]; } sensors[SENSORS_MAX];
     size_t count;
     bool due;
-    uint32_t sent_ms;
     // Must stay until the phone has it. Only written while nothing is under way.
     uint8_t out[1 + SENSORS_MAX * (4 + 1 + SENSOR_NAME_MAX + 1 + SENSOR_UNIT_MAX)];
 } s;
 
-pnic_sensor_result_t pnic_sensor_set(const char *name, float value, const char *unit, uint32_t now_ms)
+pnic_sensor_result_t pnic_sensor_set(const char *name, float value, const char *unit)
 {
     unit = unit ? unit : "";
     if (!name || !*name || strnlen(name, SENSOR_NAME_MAX + 1) > SENSOR_NAME_MAX || strnlen(unit, SENSOR_UNIT_MAX + 1) > SENSOR_UNIT_MAX ||
@@ -32,14 +31,13 @@ pnic_sensor_result_t pnic_sensor_set(const char *name, float value, const char *
     if (i == s.count) {
         strcpy(s.sensors[i].name, name);
         s.count++;
-        s.due = true;  // new ones do not wait
     } else if (memcmp(&s.sensors[i].value, &value, sizeof(value)) == 0 && strcmp(s.sensors[i].unit, unit) == 0) {
         return SENSOR_QUIET;
     }
     s.sensors[i].value = value;
     strcpy(s.sensors[i].unit, unit);
-    s.due |= now_ms - s.sent_ms >= PAUSE_MS;
-    return s.due ? SENSOR_SEND : SENSOR_QUIET;
+    s.due = true;
+    return SENSOR_SEND;
 }
 
 void pnic_sensor_session(void) { s.due = s.count > 0; }
@@ -52,7 +50,7 @@ static uint8_t *put(uint8_t *at, const char *text)
     return at + len;
 }
 
-bool pnic_sensor_send(pnic_link_t *link, uint32_t now_ms)
+bool pnic_sensor_send(pnic_link_t *link)
 {
     if (!s.due || !link->up || !link->cfg.messages || !pnic_message_idle(&link->message)) {
         return false;
@@ -64,6 +62,5 @@ bool pnic_sensor_send(pnic_link_t *link, uint32_t now_ms)
         at = put(put(at + 4, s.sensors[i].name), s.sensors[i].unit);
     }
     s.due = false;
-    s.sent_ms = now_ms;
     return pnic_message_start(&link->message, s.out, (size_t)(at - s.out));
 }

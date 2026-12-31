@@ -317,9 +317,14 @@ static void worker(void *arg)
                 pnic_program_wake();  // it may have waited for this
             }
             more |= pnic_battery_send(&s.link);
-            for (size_t i = 0; i < EXTRAS; i++) {
-                const pnic_extra_t *e = atomic_load(&extras[i]);
-                more |= e && e->send(&s.link);
+            // In turn, so that one with a lot to say does not keep the others waiting.
+            static size_t first;
+            for (size_t i = 0, start = first; i < EXTRAS; i++) {
+                const pnic_extra_t *e = atomic_load(&extras[(start + i) % EXTRAS]);
+                if (e && e->send(&s.link)) {
+                    more = true;
+                    first = (start + i + 1) % EXTRAS;
+                }
             }
             pnic_link_poll(&s.link);
             // Between packets, so that a report never delays one that is already going out.
