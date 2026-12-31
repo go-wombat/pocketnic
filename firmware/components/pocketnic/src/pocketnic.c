@@ -22,6 +22,8 @@
 #include "pnic_battery.h"
 #include "pnic_card.h"
 #include "pnic_extra.h"
+#include "pnic_health.h"
+#include "pnic_memory.h"
 #include "pnic_netif.h"
 #include "pnic_pace.h"
 #include "pnic_program.h"
@@ -94,7 +96,7 @@ static void adjust_timing(void)
 
 // ---- Optional parts ---------------------------------------------------------------------
 
-static const pnic_extra_t *_Atomic extras[3];  // Wi-Fi, time and notifications
+static const pnic_extra_t *_Atomic extras[5];  // health, Wi-Fi, time, notifications and sensors
 #define EXTRAS (sizeof(extras) / sizeof(extras[0]))
 
 void pnic_extra_add(const pnic_extra_t *e)
@@ -332,13 +334,15 @@ static esp_err_t prepare(void)
 {
     static const pnic_ops_t OPS = {.send = link_send, .packet = link_packet, .state = link_state,
                                    .message = link_message};
-    s.rx = s.rx ? s.rx : xMessageBufferCreate(RX_QUEUE);
+    static StaticMessageBuffer_t rx;
+    s.rx = s.rx ? s.rx : pnic_message_buffer(RX_QUEUE, &rx);
     s.parked = s.parked ? s.parked : xSemaphoreCreateBinary();
     ESP_RETURN_ON_FALSE(s.rx && s.parked, ESP_ERR_NO_MEM, TAG, "no memory for queues");
     pnic_link_init(&s.link, &OPS, NULL, s.reassembly, sizeof(s.reassembly), WINDOW);
     pnic_message_init(&s.link.message, s.message, sizeof(s.message));
     ESP_RETURN_ON_FALSE(xTaskCreate(worker, "pocketnic", 5120, NULL, 19, &s.worker) == pdPASS, ESP_ERR_NO_MEM, TAG,
                         "cannot create the task");
+    pnic_health_start();
     if (pnic_report_init(s.worker)) {
         pnic_report_restart();
     } else {

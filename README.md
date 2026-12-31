@@ -36,6 +36,7 @@ your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 - live voice chat with AI, see [below](#voice-chat-with-ai)
 - your own settings page in the app, without writing an app, see [Settings in the app](docs/settings.md)
 - notifications from your device on the phone, without a server, see [Notifications](docs/notifications.md)
+- temperature, humidity or anything else your device measures, shown in the app, see [Sensors](docs/sensors.md)
 - Wi-Fi setup in the app, for devices without a screen, see [Wi-Fi](docs/wifi.md)
 - HTTPS, secure WebSocket (WSS), MQTT over TLS, and SNTP
 - stays online all night
@@ -114,6 +115,7 @@ Set the clock before your first TLS connection if you check certificate dates: l
 | [Share from the phone](docs/sharing.md) | receive links, texts and pictures from the share menu of any app |
 | [Wi-Fi](docs/wifi.md) | use Wi-Fi and the phone together, let the user choose the network in the app |
 | [Notifications](docs/notifications.md) | show a notification on the phone, without a server |
+| [Sensors](docs/sensors.md) | show what your device measures in the app |
 | [Clock](docs/clock.md) | the phone sets the time and the time zone |
 | [Switch your project from Wi-Fi](docs/switch-from-wifi.md) | what to change in a Wi-Fi project |
 

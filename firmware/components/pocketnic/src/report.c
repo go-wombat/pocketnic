@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "freertos/queue.h"
 #include "host/ble_hs.h"
+#include "pnic_memory.h"
 #include "pocketnic.h"
 
 enum { KEPT = 12, TEXT = 160 };
@@ -30,7 +31,9 @@ static atomic_uint_fast32_t lost;
 bool pnic_report_init(TaskHandle_t worker)
 {
     task = worker;
-    queue = xQueueCreate(KEPT, sizeof(line_t));
+    static StaticQueue_t own;
+    uint8_t *lines = pnic_big_alloc(KEPT * sizeof(line_t));
+    queue = lines ? xQueueCreateStatic(KEPT, sizeof(line_t), lines, &own) : NULL;
     return queue;
 }
 

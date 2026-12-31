@@ -72,6 +72,8 @@ pocketnic_report(true, "Downloaded file is damaged: wrong checksum");
 - Request reports contain the server name, never the path, because a path can hold secrets. In your own reports, leave out passwords, tokens and personal data.
 - ESP-IDF does not always tell why a certificate was rejected. The report then lists the possible reasons.
 
+The same page of the app shows the free memory of your device, the lowest it has been, the largest free block, the temperature of the chip and how long it has been running. You need no code for that.
+
 ## Change the phone
 
 The board stays with the first phone it paired with. To pair another one, hold the **BOOT** button for 5 seconds while one of the examples is running.

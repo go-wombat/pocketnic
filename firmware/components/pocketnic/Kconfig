@@ -16,6 +16,15 @@ menu "PocketNIC"
             if the device's card has one of them. An HTTPS request fits into the
             default.
 
+    config POCKETNIC_ONLY_INTERNAL_RAM
+        bool "Keep packet queues in internal RAM"
+        depends on SPIRAM
+        default n
+        help
+            With PSRAM on the board, PocketNIC puts about 20 KB of queues there,
+            because internal RAM is scarce. Say yes if you have enough of it and
+            want nothing to wait for the slower PSRAM.
+
     # ESP-IDF 5.5.5, 6.0.2 and 6.1 compute a wrong pairing key on ESP32-P4 with
     # TinyCrypt (espressif/esp-idf issue 19002). mbedTLS is right.
     config POCKETNIC_MBEDTLS_PAIRING

@@ -98,6 +98,15 @@ void pocketnic_set_battery(int percent, bool charging);
 // any task, not from an interrupt. Returns ESP_ERR_INVALID_ARG if there is no text.
 esp_err_t pocketnic_notify(const char *text);
 
+// Shows something that the device measures in the app, for example
+// pocketnic_set_sensor("Temperature", 23.4, "°C"). The same name again changes the value.
+// Call it as often as you like; PocketNIC sends changes at most once a minute. Up to 8
+// sensors, names up to 31 bytes, units up to 11. Give temperatures in °C, the app shows
+// °F to those who use it. From any task, not from an interrupt.
+// Returns ESP_ERR_NO_MEM for a ninth sensor, ESP_ERR_INVALID_ARG if a text is missing or
+// too long or the value is not a number.
+esp_err_t pocketnic_set_sensor(const char *name, float value, const char *unit);
+
 #ifdef __cplusplus
 }
 #endif

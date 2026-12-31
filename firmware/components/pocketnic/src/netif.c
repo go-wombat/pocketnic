@@ -14,6 +14,7 @@
 #include "lwip/esp_netif_net_stack.h"
 #include "lwip/pbuf.h"
 
+#include "pnic_memory.h"
 #include "pnic_worker.h"
 
 #define IDF6 (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0))
@@ -218,7 +219,8 @@ static esp_err_t create(int route_prio)
 
 esp_err_t pnic_netif_init(int route_prio)
 {
-    s.tx = s.tx ? s.tx : xMessageBufferCreate(TX_QUEUE);
+    static StaticMessageBuffer_t tx;
+    s.tx = s.tx ? s.tx : pnic_message_buffer(TX_QUEUE, &tx);
     ESP_RETURN_ON_FALSE(s.tx, ESP_ERR_NO_MEM, TAG, "no memory for the send queue");
     if (!s.netif) {
         return create(route_prio);
