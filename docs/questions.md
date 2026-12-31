@@ -20,7 +20,7 @@ if (pocketnic_ask("Say good morning in one short sentence", NULL, answer, sizeof
 }
 ```
 
-The model gets your texts as they are, nothing is added. Say in them how long the answer should be and in which language, such as "You MUST respond in German." What does not fit into your buffer is cut off.
+The model gets your texts as they are, nothing is added. What does not fit into your buffer is cut off.
 
 ## Settings
 
