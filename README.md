@@ -190,7 +190,6 @@ We're happy to team up with makers of wearables and other devices, from the firs
 | [`firmware/examples/client_suite`](firmware/examples/client_suite) | the example above |
 | [`firmware/examples/desk_friend`](firmware/examples/desk_friend) | a device with a face, settings and Wi-Fi in the app |
 | [`docs`](docs) | the documentation |
-| `tools/test.sh` | tests that run without a board |
 | `tools/net_test.py` | checks a real board over USB |
 | `tools/soak_test.py` | long runs: random requests, leaving and coming back |
 | `tools/arduino_test` | test program for Arduino builds |
