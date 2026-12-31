@@ -3,7 +3,6 @@
 #include <stdlib.h>
 
 #include "esp_check.h"
-#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "pnic_asking.h"
@@ -132,7 +131,9 @@ esp_err_t pocketnic_say(const char *text, const pocketnic_voice_t *voice, pocket
             vSemaphoreDelete(fresh);  // another task was faster
         }
     }
-    uint8_t new_id = (uint8_t)esp_random();
+    // Never the same twice in a row: the end of the last speech may still arrive.
+    static atomic_uchar spoken;
+    uint8_t new_id = (uint8_t)(atomic_fetch_add(&spoken, 1) + 1);
     pnic_request_t r = {.kind = REQ_SPEAK, .text = text};
     pnic_request_number(&r, new_id, 1);
     pnic_request_number(&r, VOICE_BLOCKS, 2);

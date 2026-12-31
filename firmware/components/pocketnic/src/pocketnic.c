@@ -42,6 +42,7 @@ enum {
     RX_RESERVE = 64,    // kept free for connection events
     RADIO_RETRY_MS = 5,
     LOSS_REPORT_MS = 5000,    // at most one report about lost packets in this time
+    CREDIT_WAIT_MS = 2000,    // longer than the phone's slowest answer
     MESSAGE_RETRY_MS = 3000,  // longer than the slowest answer of an idle phone
 };
 
@@ -207,6 +208,27 @@ static bool watch_message(void)
     return true;
 }
 
+// Asks for credit that does not come. Returns true while a packet waits for it.
+static bool watch_credit(void)
+{
+    static bool waits;
+    static uint16_t sent;
+    static uint32_t since;
+    if (!pnic_link_is_blocked(&s.link)) {
+        return waits = false;
+    }
+    if (!waits || sent != s.link.tx_index) {
+        waits = true;
+        sent = s.link.tx_index;
+        since = now_ms();
+    } else if (now_ms() - since >= CREDIT_WAIT_MS) {
+        since = now_ms();
+        pnic_link_probe(&s.link);
+        pnic_link_poll(&s.link);
+    }
+    return true;
+}
+
 // ---- Worker task -----------------------------------------------------------------------
 
 // Tells the app about packets that did not make it. TCP repairs this by itself, but
@@ -336,6 +358,7 @@ static void worker(void *arg)
         losses = report_losses();
         follow_dns = pnic_netif_follow_dns();
         message = watch_message();
+        message |= watch_credit();
         // A packet may still be waiting while credit or the radio blocks us; the
         // next CREDIT or the retry timer brings us back here.
     }

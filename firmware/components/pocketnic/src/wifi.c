@@ -102,14 +102,22 @@ static void on_timeout(void *arg) { esp_event_post(ASK, ASK_TIMEOUT, NULL, 0, 0)
 
 // ---- In the event task ---------------------------------------------------------------
 
+static esp_err_t erase(nvs_handle_t h, const char *key)
+{
+    esp_err_t err = nvs_erase_key(h, key);
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
 static void store(void)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(SPACE, NVS_READWRITE, &h);
     if (err == ESP_OK) {
-        nvs_erase_all(h);
-        err = s.count ? nvs_set_blob(h, "login", s.saved, s.count * sizeof(s.saved[0])) : ESP_OK;
-        if (err == ESP_OK && s.dropped_count) {
+        // Replaced, not erased first: the networks must survive a power cut.
+        err = s.count ? nvs_set_blob(h, "login", s.saved, s.count * sizeof(s.saved[0])) : erase(h, "login");
+        if (err == ESP_OK && !s.dropped_count) {
+            err = erase(h, "dropped");
+        } else if (err == ESP_OK) {
             static pnic_wifi_login_t names[WIFI_SAVED_MAX];  // too large for the event task's stack
             memset(names, 0, sizeof(names));
             for (size_t i = 0; i < s.dropped_count; i++) {

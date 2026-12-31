@@ -8,6 +8,7 @@
 //          "listen <mqtt url> <keepalive_s>" (waits for a message sent by someone else),
 //          "bg <ws or mqtt command>" (runs it while the next commands go on),
 //          "away <s>" (restarts and keeps the radio off that long, like leaving the room),
+//          "hear <language> <text>" (the phone speaks it, and has to understand its own voice),
 //          "wifi <name>\t<password>", "wifi off", "route <host> <port> <interval_s>".
 // Failures also go to the phone app, see pocketnic_report().
 // Holding BOOT for 5 s does the same as "forget".
@@ -36,6 +37,7 @@
 #include "nvs_flash.h"
 #include "pocketnic.h"
 #include "pocketnic_route.h"
+#include "pocketnic_voice.h"
 #include "realtime.h"
 #include "wifi.h"
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -218,6 +220,48 @@ static void background(void *arg)
     vTaskDelete(NULL);
 }
 
+typedef struct {
+    int16_t *samples;
+    size_t size, len, at;
+} sound_t;
+
+static esp_err_t keep(const int16_t *samples, size_t count, void *context)
+{
+    sound_t *s = context;
+    size_t n = count < s->size - s->len ? count : s->size - s->len;
+    memcpy(s->samples + s->len, samples, n * sizeof(*samples));
+    s->len += n;
+    return ESP_OK;
+}
+
+static size_t record(int16_t *samples, size_t count, void *context)
+{
+    sound_t *s = context;
+    size_t n = count < s->len - s->at ? count : s->len - s->at;
+    memcpy(samples, s->samples + s->at, n * sizeof(*samples));
+    s->at += n;
+    return n;
+}
+
+static void hear(const char *language, const char *text)
+{
+    sound_t s = {.size = 48000};  // 3 s
+    s.samples = malloc(s.size * sizeof(int16_t));
+    if (!s.samples) {
+        printf("HEAR,ESP_ERR_NO_MEM\n");
+        return;
+    }
+    const pocketnic_voice_t voice = {.language = language};
+    const pocketnic_listen_t settings = {.language = language};
+    char heard[200] = "";
+    esp_err_t err = pocketnic_say(text, &voice, keep, &s);
+    int64_t start = esp_timer_get_time();
+    err = err ? err : pocketnic_listen(&settings, record, &s, heard, sizeof(heard));
+    // samples, ms from the first of them to the text
+    printf("HEAR,%s,%u,%lld,%s\n", esp_err_to_name(err), (unsigned)s.len, (esp_timer_get_time() - start) / 1000, heard);
+    free(s.samples);
+}
+
 static void wifi(char *arg)
 {
     arg[strcspn(arg, "\r\n")] = 0;
@@ -303,7 +347,7 @@ void app_main(void)
     ESP_ERROR_CHECK(pocketnic_start(&cfg));
     start_button();
 
-    static char line[300], arg[280];
+    static char line[300], arg[280], language[16];
     unsigned count, size;
     while (true) {
         if (!fgets(line, sizeof(line), stdin)) {
@@ -317,6 +361,8 @@ void app_main(void)
             check(arg, count);
         } else if (sscanf(line, "report %279[^\r\n]", arg) == 1) {
             pocketnic_report(true, "%s", arg);
+        } else if (sscanf(line, "hear %15s %279[^\r\n]", language, arg) == 2) {
+            hear(language, arg);
         } else if (sscanf(line, "sntp %279s", arg) == 1) {
             sntp(arg);
         } else if (sscanf(line, "post %279s %u", arg, &size) == 2) {

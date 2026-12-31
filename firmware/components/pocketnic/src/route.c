@@ -28,7 +28,7 @@ static const char *TAG = "pocketnic_route";
 
 typedef struct {
     esp_netif_t *netif;
-    bool up, bad;
+    bool up, bad, seen;
     uint8_t failures, backoff;
     uint8_t successes;  // UINT8_MAX: new, one success is enough
     TickType_t next;
@@ -88,6 +88,7 @@ static bool collect(esp_netif_t *netif, void *ctx)
                                   .successes = UINT8_MAX};
         }
         slot->up = up;
+        slot->seen = true;
     }
     return false;
 }
@@ -165,7 +166,15 @@ static void check(candidate_t *c, const pocketnic_route_config_t *cfg)
 
 static void apply(void)
 {
+    for (int i = 0; i < MAX_INTERFACES; i++) {
+        r.list[i].seen = false;
+    }
     esp_netif_find_if(collect, NULL);
+    for (int i = 0; i < MAX_INTERFACES; i++) {
+        if (!r.list[i].seen) {
+            r.list[i] = (candidate_t){0};  // the program has deleted it
+        }
+    }
     candidate_t *b = best(true);
     b = b ? b : best(false);  // a doubtful path is better than none
     if (b && esp_netif_get_default_netif() != b->netif) {

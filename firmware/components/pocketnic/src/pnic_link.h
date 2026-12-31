@@ -95,6 +95,11 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len);
 bool pnic_link_transmit(pnic_link_t *l, const uint8_t *ip, size_t len);
 bool pnic_link_tx_idle(const pnic_link_t *l);
 
+// True while a packet waits for the peer's credit. If that lasts for seconds, a PDU was
+// lost: pnic_link_probe() asks the peer to repeat it.
+bool pnic_link_is_blocked(const pnic_link_t *l);
+void pnic_link_probe(pnic_link_t *l);
+
 // Sends one line about an event for people who debug the device. It
 // takes one PDU and is cut to fit. Returns false if it cannot be sent now.
 bool pnic_link_report(pnic_link_t *l, bool problem, uint32_t age_ms, const char *text, size_t len);

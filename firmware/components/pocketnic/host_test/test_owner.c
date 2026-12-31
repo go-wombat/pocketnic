@@ -92,10 +92,13 @@ int main(void)
     for (uint16_t h = 1; h <= 4; h++) CHECK(put(CCCD, subscription(1, h)) == 0);
     int before = writes;
     CHECK(put(CCCD, subscription(1, 3)) == 0 && writes == before);
-    CHECK(put(CCCD, subscription(1, 5)) != 0);
     union ble_store_key third = {.cccd = {.peer_addr = one, .chr_val_handle = 3}}, second = {.cccd = {.peer_addr = one, .idx = 1}};
     CHECK(ble_hs_cfg.store_read_cb(CCCD, &third, &v) == 0 && v.cccd.chr_val_handle == 3 && v.cccd.flags == 1);
     CHECK(ble_hs_cfg.store_read_cb(CCCD, &second, &v) == 0 && v.cccd.chr_val_handle == 2);
+    // Newer firmware may number them differently: then the oldest one goes.
+    CHECK(put(CCCD, subscription(1, 5)) == 0 && ble_hs_cfg.store_read_cb(CCCD, &second, &v) == 0 && v.cccd.chr_val_handle == 3);
+    union ble_store_key first = {.cccd = {.peer_addr = one, .chr_val_handle = 1}}, fifth = {.cccd = {.peer_addr = one, .chr_val_handle = 5}};
+    CHECK(ble_hs_cfg.store_read_cb(CCCD, &first, &v) == BLE_HS_ENOENT && ble_hs_cfg.store_read_cb(CCCD, &fifth, &v) == 0);
     CHECK(ble_hs_cfg.store_delete_cb(CCCD, &third) == 0 && ble_hs_cfg.store_read_cb(CCCD, &third, &v) == BLE_HS_ENOENT);
 
     // A restart keeps the owner, damaged flash does not invent one.

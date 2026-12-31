@@ -4,10 +4,10 @@
 #include <string.h>
 
 // Header byte: version (2 bits) | type (4 bits) | first | last
-enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5, T_REPORT = 6, T_NOTE = 9 };
+enum { T_DATA = 0, T_HELLO = 1, T_HELLO_ACK = 2, T_CREDIT = 3, T_UPSTREAM = 4, T_CLOSE = 5, T_REPORT = 6, T_NOTE = 9, T_PROBE = 12 };
 enum { F_FIRST = 0x02, F_LAST = 0x01 };
-enum { LEN_DATA = 2, LEN_HELLO = 23, LEN_HELLO_ACK = 8, LEN_CREDIT = 3, LEN_UPSTREAM = 2, LEN_CLOSE = 2, LEN_REPORT = 6 };
-enum { P_HELLO_ACK = 1, P_CREDIT = 2, P_CLOSE = 4 };
+enum { LEN_DATA = 2, LEN_HELLO = 23, LEN_HELLO_ACK = 8, LEN_CREDIT = 3, LEN_UPSTREAM = 2, LEN_CLOSE = 2, LEN_REPORT = 6, LEN_PROBE = 3 };
+enum { P_HELLO_ACK = 1, P_CREDIT = 2, P_CLOSE = 4, P_PROBE = 8 };
 
 #define HEADER(type) ((uint8_t)(PNIC_VERSION << 6 | (type) << 2))
 
@@ -150,6 +150,23 @@ static void receive_data(pnic_link_t *l, const uint8_t *pdu, size_t len)
     }
 }
 
+// The sender waits for credit. It tells how much it has sent, because the CREDIT or the
+// last fragments may be lost, and then nothing else would ever arrive.
+static void receive_probe(pnic_link_t *l, uint16_t sent)
+{
+    uint16_t lost = (uint16_t)(sent - l->rx_index);
+    if (lost > (uint16_t)(l->rx_limit - l->rx_index)) {
+        l->stats.rx_bad_pdus++;
+        return;
+    }
+    if (lost) {
+        l->stats.rx_gaps++;
+        l->rx_index = sent;
+        l->rx_active = false;
+    }
+    l->pending |= P_CREDIT;
+}
+
 static void receive_hello(pnic_link_t *l, const uint8_t *p)
 {
     pnic_config_t c = {.session = get32(p + 1), .ip_mtu = get16(p + 5), .prefix = p[8], .upstream = p[9] & 1,
@@ -202,6 +219,10 @@ void pnic_link_receive(pnic_link_t *l, const uint8_t *pdu, size_t len)
                 l->stats.rx_bad_pdus++;
             }
         }
+    } else if (type == T_PROBE && len == LEN_PROBE) {
+        if (l->up) {
+            receive_probe(l, get16(pdu + 1));
+        }
     } else if (type == T_UPSTREAM && len == LEN_UPSTREAM) {
         if (l->up && l->cfg.upstream != (pdu[1] & 1)) {
             l->cfg.upstream = pdu[1] & 1;
@@ -236,6 +257,15 @@ bool pnic_link_transmit(pnic_link_t *l, const uint8_t *ip, size_t len)
 }
 
 bool pnic_link_tx_idle(const pnic_link_t *l) { return !l->tx_pkt; }
+
+bool pnic_link_is_blocked(const pnic_link_t *l) { return l->up && l->tx_pkt && l->tx_index == l->tx_limit; }
+
+void pnic_link_probe(pnic_link_t *l)
+{
+    if (pnic_link_is_blocked(l)) {
+        l->pending |= P_PROBE;
+    }
+}
 
 static bool send_pdu(pnic_link_t *l, const uint8_t *pdu, size_t len)
 {
@@ -281,6 +311,11 @@ static bool send_control(pnic_link_t *l)
             b[0] = HEADER(T_CREDIT);
             put16(b + 1, (uint16_t)(l->rx_index + l->window));
             len = LEN_CREDIT;
+            break;
+        case P_PROBE:
+            b[0] = HEADER(T_PROBE);
+            put16(b + 1, l->tx_index);
+            len = LEN_PROBE;
             break;
         default:
             b[0] = HEADER(T_CLOSE);

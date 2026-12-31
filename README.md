@@ -34,7 +34,7 @@ your code -> lwIP -> PocketNIC == encrypted Bluetooth LE ==> phone -> internet
 ## What works
 
 - live voice chat with AI, see [below](#voice-chat-with-ai)
-- answers, chats and speech from the AI and the voices inside the iPhone, without a server or an API key, see [Use the iPhone's AI and voice](docs/questions.md)
+- answers and chats from the AI inside the iPhone, speech to text and text to speech, without a server or an API key, see [Use the iPhone's AI and voice](docs/questions.md)
 - your own settings page in the app, without writing an app, see [Settings in the app](docs/settings.md)
 - notifications from your device on the phone, without a server, see [Notifications](docs/notifications.md)
 - temperature, humidity or anything else your device measures, shown in the app, see [Sensors](docs/sensors.md)
@@ -80,6 +80,9 @@ You need ESP-IDF 6.0, or 5.5.5 and newer, and an ESP32-S3, C5 or C6. PSRAM is no
    CONFIG_BT_NIMBLE_ENABLED=y
    CONFIG_BT_NIMBLE_NVS_PERSIST=y
    CONFIG_BT_NIMBLE_SM_LEGACY=n
+   # For HTTPS to Google, Cloudflare, OpenAI and others. Together with
+   # CONFIG_MBEDTLS_HAVE_TIME_DATE it needs ESP-IDF 6.0.3 or later.
+   CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
    ```
 
 3. In your code:
@@ -114,7 +117,7 @@ Set the clock before your first TLS connection if you check certificate dates: l
 | | |
 |---|---|
 | [Use the driver](docs/driver.md) | open connections, battery, errors, changing the phone, ESP32-P4, Arduino |
-| [Use the iPhone's AI and voice](docs/questions.md) | ask the language model of the phone, keep chats, speak |
+| [Use the iPhone's AI and voice](docs/questions.md) | ask the language model of the phone, keep chats, understand speech, speak |
 | [Settings in the app](docs/settings.md) | give your device a name, a look, a battery level and its own settings page, without writing an app |
 | [Share from the phone](docs/sharing.md) | receive links, texts and pictures from the share menu of any app |
 | [Wi-Fi](docs/wifi.md) | use Wi-Fi and the phone together, let the user choose the network in the app |
@@ -128,13 +131,7 @@ Set the clock before your first TLS connection if you check certificate dates: l
 OpenAI's voice library for ESP32, [openai-live-esp32](https://github.com/openai/openai-live-esp32), works through PocketNIC.
 
 1. Use [this copy](https://github.com/inlanger/openai-live-esp32/tree/fix/default-network-interface) of the library. The original supports only Wi-Fi until OpenAI accepts [our fix](https://github.com/openai/openai-live-esp32/pull/69).
-2. In `sdkconfig.defaults`, add the line below. Without it the board rejects OpenAI's certificate.
-
-   ```ini
-   CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
-   ```
-
-3. Call `live_esp32_start()` after `POCKETNIC_EVENT_UP`.
+2. Call `live_esp32_start()` after `POCKETNIC_EVENT_UP`.
 
 ## Try the example
 

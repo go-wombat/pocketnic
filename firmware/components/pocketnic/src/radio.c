@@ -66,7 +66,7 @@ static const ble_uuid128_t TO_PHONE = PNIC_UUID(0x02);
 static const ble_uuid128_t TO_BOARD = PNIC_UUID(0x03);
 
 static struct {
-    const char *name;
+    char name[9];
     struct ble_npl_event forget;
     bool can_forget;  // the event above exists
     struct ble_hs_cfg others_cfg;  // what other Bluetooth code had set, put back by a stop
@@ -469,7 +469,7 @@ esp_err_t pnic_radio_start(const char *name)
     if (!SECURE) {
         ESP_LOGE(TAG, "BUILT WITHOUT PAIRING OR ENCRYPTION: development only");
     }
-    s.name = name;
+    strlcpy(s.name, name, sizeof(s.name));
     atomic_store(&s.conn, BLE_HS_CONN_HANDLE_NONE);
     atomic_store(&s.unseen, false);
     atomic_store(&s.running, true);  // the BLE host may be ready before start_ble() returns

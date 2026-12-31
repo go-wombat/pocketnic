@@ -11,7 +11,6 @@
 
 // ---- One caller at a time: the public API ----
 
-// `name` must stay valid until pnic_radio_free().
 esp_err_t pnic_radio_start(const char *name);
 // Ends the connection and the BLE host task. Then make sure that the worker no longer
 // uses the functions below, and call pnic_radio_free().

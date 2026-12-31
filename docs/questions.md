@@ -1,11 +1,11 @@
 # Use the iPhone's AI and voice
 
-Your device can ask the language model inside the iPhone, keep chats with it, and speak with the iPhone's voices. No server, no account and no API key. It works while the phone is locked in a pocket, and without internet.
+Your device can ask the language model inside the iPhone, keep chats with it, understand what people say, and speak with the iPhone's voices. No server, no account and no API key. It works while the phone is locked in a pocket, and without internet.
 
 | Header | Functions |
 |---|---|
 | `pocketnic_ai.h` | `pocketnic_ask()`, `pocketnic_chat_say()`, `pocketnic_chat_list()`, `pocketnic_chat_read()`, `pocketnic_chat_delete()` |
-| `pocketnic_voice.h` | `pocketnic_say()` |
+| `pocketnic_voice.h` | `pocketnic_listen()`, `pocketnic_say()` |
 
 All of them wait for the phone, usually a few seconds. Call them from a task of your own, or from `on_change` or `on_share`.
 
@@ -86,6 +86,45 @@ for (size_t back = 0; pocketnic_chat_read(chat, back, question, sizeof(question)
 
 `pocketnic_chat_delete(chat)` deletes it.
 
+## Listen
+
+The iPhone turns speech from your device's microphone into text. This example listens while a button is held:
+
+```c
+#include "pocketnic_voice.h"
+
+static size_t record(int16_t *samples, size_t count, void *context)
+{
+    size_t read = 0;
+    if (gpio_get_level(BUTTON) == 0) {
+        i2s_channel_read(microphone, samples, count * sizeof(int16_t), &read, portMAX_DELAY);
+    }
+    return read / sizeof(int16_t);
+}
+
+char text[200];
+if (pocketnic_listen(NULL, record, NULL, text, sizeof(text)) == ESP_OK) {
+    printf("%s\n", text);
+}
+```
+
+`record` gives 16-bit samples, one channel, 16000 per second. The sound goes to the phone while the person is speaking. Return 0 when the speech is over, and the text comes back. It is empty if nobody has spoken.
+
+```c
+pocketnic_listen_t settings = {.language = "uk-UA"};
+pocketnic_listen(&settings, record, NULL, text, sizeof(text));
+```
+
+| Field | Meaning |
+|---|---|
+| `language` | that is spoken, such as `"en-US"`. The language of the phone if you leave it out |
+| `sample_rate` | of your sound, 8000 to 24000 |
+| `timeout_ms` | how long to wait for the text after the last sound, 30 seconds if 0 |
+
+iOS loads a language when it is needed for the first time. Until then the result is `ESP_ERR_NOT_FINISHED`.
+
+For a conversation, call the three one after another: `pocketnic_listen()`, `pocketnic_ask()`, `pocketnic_say()`.
+
 ## Speak
 
 The iPhone turns a text into sound, and your device plays it:
@@ -123,11 +162,11 @@ To speak an answer, pass it on: `pocketnic_say(answer, NULL, play, NULL)`.
 | Result | Meaning |
 |---|---|
 | `ESP_OK` | done |
-| `ESP_ERR_NOT_FINISHED` | the phone is busy, try again later |
+| `ESP_ERR_NOT_FINISHED` | the phone is busy or is still loading the language, try again later |
 | `ESP_ERR_TIMEOUT` | no answer in time, for example because the phone is away |
-| `ESP_ERR_NOT_SUPPORTED` | Apple Intelligence is not available or is switched off on this iPhone |
+| `ESP_ERR_NOT_SUPPORTED` | Apple Intelligence is not available or is switched off on this iPhone. For `pocketnic_listen()`: it needs iOS 26 |
 | `ESP_ERR_NOT_ALLOWED` | the user has switched it off for this device |
-| `ESP_ERR_NOT_FOUND` | there is no such chat, or no such voice |
+| `ESP_ERR_NOT_FOUND` | there is no such chat, voice or language |
 | `ESP_ERR_INVALID_ARG` | a text is missing, or all texts together have more than 1500 bytes |
 | `ESP_FAIL` | the model did not want to answer, or does not know the language |
 

@@ -91,7 +91,29 @@ static bool start(uint8_t *message, size_t len, uint8_t *out, size_t size)
     return free_to_go;
 }
 
+bool pnic_ask_is_over(void)
+{
+    portENTER_CRITICAL(&lock);
+    bool over = !answer.data;
+    portEXIT_CRITICAL(&lock);
+    return over;
+}
+
+bool pnic_ask_is_delivered(const pnic_link_t *link)
+{
+    portENTER_CRITICAL(&lock);
+    bool yes = request && answer.data && !due && link->message.tx != request;
+    portEXIT_CRITICAL(&lock);
+    return yes;
+}
+
 esp_err_t pnic_ask(const pnic_request_t *r, uint32_t timeout_ms, void *out, size_t size, size_t *len)
+{
+    return pnic_ask_with(r, timeout_ms, out, size, len, NULL, NULL);
+}
+
+esp_err_t pnic_ask_with(const pnic_request_t *r, uint32_t timeout_ms, void *out, size_t size, size_t *len,
+                        bool (*meanwhile)(void *context), void *context)
 {
     static const pnic_extra_t EXTRA = {.session = on_session, .receive = on_message, .send = on_send};
     static const esp_err_t ERRORS[] = {[ASK_DONE] = ESP_OK, [ASK_NO_MODEL] = ESP_ERR_NOT_SUPPORTED, [ASK_NOT_ALLOWED] = ESP_ERR_NOT_ALLOWED,
@@ -126,7 +148,12 @@ esp_err_t pnic_ask(const pnic_request_t *r, uint32_t timeout_ms, void *out, size
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     pnic_extra_add(&EXTRA);  // also wakes the worker
-    if (!xTaskCheckForTimeOut(&since, &left)) {
+    bool wait = !meanwhile || meanwhile(context);
+    if (meanwhile) {
+        left = pdMS_TO_TICKS(timeout_ms ? timeout_ms : TIMEOUT_MS);
+        vTaskSetTimeOutState(&since);
+    }
+    if (wait && !xTaskCheckForTimeOut(&since, &left)) {
         xSemaphoreTake(atomic_load(&answered), left);
     }
     portENTER_CRITICAL(&lock);
@@ -183,6 +210,7 @@ esp_err_t pocketnic_ask(const char *question, const pocketnic_ai_settings_t *set
     out[0] = 0;
     char *data = pnic_big_alloc(4 + size);  // the number comes first
     ESP_RETURN_ON_FALSE(data, ESP_ERR_NO_MEM, TAG, "no memory");
+    memset(data, 0, 4 + size);
     esp_err_t err = ask_model(&r, settings, data, 4 + size);
     if (err == ESP_OK) {
         *chat = number_at((uint8_t *)data);

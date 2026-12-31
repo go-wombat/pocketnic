@@ -162,8 +162,9 @@ static int write_item(int type, const union ble_store_value *value)
         for (int k = 0; i < 0 && k < SUBSCRIPTIONS; k++) {
             i = o.subscriptions[k].handle ? -1 : k;
         }
-        if (i < 0) {
-            return BLE_HS_ENOTSUP;
+        if (i < 0) {  // from older firmware with other handles: the oldest goes
+            memmove(&o.subscriptions[0], &o.subscriptions[1], (SUBSCRIPTIONS - 1) * sizeof(o.subscriptions[0]));
+            i = SUBSCRIPTIONS - 1;
         }
         if (o.subscriptions[i].handle == v->chr_val_handle && o.subscriptions[i].flags == v->flags &&
             o.subscriptions[i].changed == v->value_changed) {

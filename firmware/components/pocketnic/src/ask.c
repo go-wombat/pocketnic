@@ -35,15 +35,16 @@ void pnic_request_text(pnic_request_t *r, pnic_field_tag_t tag, const char *text
     }
 }
 
+static bool has_fields(const pnic_request_t *r) { return r->kind != REQ_LIST && r->kind != REQ_READ && r->kind != REQ_DELETE; }
 static bool has_text(const pnic_request_t *r) { return r->kind == REQ_ASK || r->kind == REQ_SAY || r->kind == REQ_SPEAK; }
 
 size_t pnic_request_size(const pnic_request_t *r)
 {
     size_t texts = length(r->text), size = ASK_HEAD + r->arguments_len;
-    if (!has_text(r)) {
+    if (!has_fields(r)) {
         return size;
     }
-    if (!texts) {
+    if (!texts && has_text(r)) {
         return 0;
     }
     size += texts + 1;  // 0 ends the fields
@@ -64,7 +65,7 @@ void pnic_request_write(uint8_t *out, const pnic_request_t *r, uint32_t number, 
     *at++ = (uint8_t)r->kind;
     memcpy(at, r->arguments, r->arguments_len);
     at += r->arguments_len;
-    if (!has_text(r)) {
+    if (!has_fields(r)) {
         return;
     }
     for (size_t i = 0; i < r->field_count; i++) {
@@ -76,7 +77,9 @@ void pnic_request_write(uint8_t *out, const pnic_request_t *r, uint32_t number, 
         }
     }
     *at++ = 0;
-    memcpy(at, r->text, length(r->text));
+    if (has_text(r)) {
+        memcpy(at, r->text, length(r->text));
+    }
 }
 
 void pnic_request_attempt(uint8_t *out, pnic_answer_t *a)
