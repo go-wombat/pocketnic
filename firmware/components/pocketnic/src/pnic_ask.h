@@ -17,7 +17,7 @@ typedef struct {
     pnic_request_kind_t kind;
     uint8_t arguments[8];  // what they mean depends on the kind
     size_t arguments_len;
-    struct { pnic_field_tag_t tag; const void *data; size_t len; } fields[7];
+    struct { pnic_field_tag_t tag; const void *data; size_t len; } fields[8];
     size_t field_count;
     const char *text;  // REQ_ASK, REQ_SAY and REQ_SPEAK
 } pnic_request_t;

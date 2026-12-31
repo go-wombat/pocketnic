@@ -34,7 +34,8 @@ pocketnic_ask("Your owner is home again. What do you say?", &cat, answer, sizeof
 
 | Field | Meaning |
 |---|---|
-| `system_prompt` | who the model is and how it should answer |
+| `system_prompt` | who the model is and how it should answer. Put what a person has typed or said into the question, not here |
+| `language` | language of the answer, such as `"de-DE"`. The language of the question if you leave it out |
 | `only_system_prompt` | the model gets nothing but your system prompt. Otherwise the app adds the language, the length and plain text |
 | `choices` | the only possible answers, such as `"happy\|sad\|sleepy"` |
 | `temperature` | 0 to 1, higher is more varied |
@@ -133,4 +134,6 @@ To speak an answer, pass it on: `pocketnic_say(answer, NULL, play, NULL)`.
 | `ESP_ERR_NOT_ALLOWED` | the user has switched it off for this device |
 | `ESP_ERR_NOT_FOUND` | there is no such chat, or no such voice |
 | `ESP_ERR_INVALID_ARG` | a text is missing, or all texts together have more than 1500 bytes |
-| `ESP_FAIL` | the model did not want to answer |
+| `ESP_FAIL` | the model did not want to answer, or does not know the language |
+
+[Apple's rules](https://developer.apple.com/apple-intelligence/acceptable-use-requirements-for-the-foundation-models-framework/) say what the model may be used for.

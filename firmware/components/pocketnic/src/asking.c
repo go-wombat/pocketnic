@@ -150,6 +150,7 @@ static esp_err_t ask_model(pnic_request_t *r, const pocketnic_ai_settings_t *set
     ESP_RETURN_ON_FALSE(out && size > 1, ESP_ERR_INVALID_ARG, TAG, "no room for the answer");
     pnic_request_text(r, FIELD_SYSTEM_PROMPT, o.system_prompt);
     pnic_request_text(r, FIELD_CHOICES, o.choices);
+    pnic_request_text(r, FIELD_LANGUAGE, o.language);
     // All our chips are little-endian.
     if (o.temperature > 0) {
         pnic_request_field(r, FIELD_TEMPERATURE, &o.temperature, sizeof(o.temperature));

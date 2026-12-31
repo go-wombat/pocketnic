@@ -18,9 +18,12 @@ extern "C" {
 
 // How the model answers. Everything is optional: 0 and NULL leave it to the phone.
 typedef struct {
-    // Who answers and how, such as "You are a cook. Suggest simple dishes."
+    // Who answers and how, such as "You are a cook. Suggest simple dishes." The model obeys it
+    // more than the question, so put what a person has typed or said into the question.
     const char *system_prompt;
-    // PocketNIC adds a few rules to the system prompt: the language of the question, plain
+    // Language of the answer, such as "de-DE". NULL: the language of the question.
+    const char *language;
+    // PocketNIC adds a few rules to the system prompt: the language, plain
     // text, and a length that fits into your buffer. true: your prompt goes out as it is.
     bool only_system_prompt;
     // The only possible answers, separated by "|", such as "happy|sad|sleepy".
@@ -39,10 +42,10 @@ typedef struct {
 // ESP_ERR_NOT_FINISHED   the phone is busy, try again later
 // ESP_ERR_NOT_FOUND      there is no such chat or message
 // ESP_ERR_INVALID_ARG    a text is missing or too long
-// ESP_FAIL               the model did not want to answer
+// ESP_FAIL               the model did not want to answer, or does not know the language
 
 // A single question. `answer` receives UTF-8 text that fits into `size` bytes, or "" after
-// an error. Question, system prompt and choices together may have 1500 bytes. `settings` may
+// an error. All texts together may have 1500 bytes. `settings` may
 // be NULL.
 //
 // With `chat` the question becomes a chat: it receives the number, and pocketnic_chat_say()
