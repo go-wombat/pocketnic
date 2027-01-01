@@ -36,7 +36,7 @@
 #define TIME_ZONE "CET-1CEST,M3.5.0,M10.5.0/3"  // until the phone knows better
 #define BUTTON GPIO_NUM_9  // BOOT, low while pressed
 
-enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600, PICTURE_MS = 60000, REMIND_MS = 10000, PICTURE_MAX = 20 * 1024 };
+enum { TICK_MS = 100, HOLD_MS = 5000, TRIES = 3, NEW_LINE_S = 600, AI_PAUSE_S = 3600, FRESH_MS = 60000, PICTURE_MS = 60000, REMIND_MS = 10000, PICTURE_MAX = 20 * 1024 };
 
 // What the phone app shows. The order is the one of SETTINGS.
 enum { COLOR, LIGHT, CLOCK_24H, NEW_LINE, REMIND, SETTINGS_COUNT };
@@ -67,6 +67,7 @@ static void create_page(void)
 
 static char line[121] = "";
 static volatile bool fetching;
+static volatile TickType_t line_at;  // 0 before the first line
 
 static esp_err_t on_data(esp_http_client_event_t *e)
 {
@@ -111,12 +112,28 @@ static bool fetch_line(void)
     return false;
 }
 
+// The font has only ASCII, and the AI likes typographic dashes, quotes and dots.
+static void make_plain(char *text)
+{
+    static const struct { const char *from, *to; } SIGNS[] = {{"\u2013", "-"}, {"\u2014", "-"}, {"\u2018", "'"}, {"\u2019", "'"},
+                                                              {"\u201C", "\""}, {"\u201D", "\""}, {"\u2026", "..."}};
+    for (size_t i = 0; i < sizeof(SIGNS) / sizeof(SIGNS[0]); i++) {
+        size_t from = strlen(SIGNS[i].from), to = strlen(SIGNS[i].to);  // never longer than before
+        for (char *at = text; (at = strstr(at, SIGNS[i].from)); at += to) {
+            memcpy(at, SIGNS[i].to, to);
+            memmove(at + to, at + from, strlen(at + from) + 1);
+        }
+    }
+}
+
 // The AI inside the iPhone. It knows nothing but what we tell it.
 static bool think_line(void)
 {
+    static TickType_t busy_since;
+    static bool busy;
     pocketnic_status_t s;
     pocketnic_get_status(&s);
-    if (!s.up) {
+    if (!s.up || (busy && xTaskGetTickCount() - busy_since < pdMS_TO_TICKS(AI_PAUSE_S * 1000))) {
         return false;
     }
     char now[32], question[96], text[80];
@@ -128,9 +145,12 @@ static bool think_line(void)
     pocketnic_ai_settings_t pixel = {.system_prompt = "You are Pixel, a small and witty robot who lives on a desk. Plain text, no emoji.", .temperature = 1};
     esp_err_t err = pocketnic_ask(question, &pixel, text, sizeof(text), NULL);
     printf("THOUGHT,%s,%s\n", esp_err_to_name(err), text);
+    busy = err == ESP_ERR_NOT_FINISHED;  // the iPhone wants a break
+    busy_since = xTaskGetTickCount();
     if (err != ESP_OK) {
         return false;
     }
+    make_plain(text);
     lvgl_port_lock(0);
     strlcpy(line, text, sizeof(line));
     lvgl_port_unlock();
@@ -159,14 +179,22 @@ static void fetch_task(void *arg)
         }
         bool ok = has_time && (think_line() || fetch_line());
         fetching = false;
-        if (!ok) {
+        if (ok) {
+            line_at = xTaskGetTickCount();
+        } else {
             vTaskDelay(pdMS_TO_TICKS(30000));
             xTaskNotifyGive(fetcher);
         }
     }
 }
 
-static void on_up(void *arg, esp_event_base_t base, int32_t id, void *data) { xTaskNotifyGive(fetcher); }
+// The phone and Wi-Fi often come up one after the other: one line is enough for both.
+static void on_up(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (!fetching && (!line_at || xTaskGetTickCount() - line_at > pdMS_TO_TICKS(FRESH_MS))) {
+        xTaskNotifyGive(fetcher);
+    }
+}
 
 static void set_text(lv_obj_t *label, const char *text)
 {
@@ -270,6 +298,7 @@ static void on_share(const pocketnic_shared_t *shared)
     hide_picture();
     lvgl_port_lock(0);
     strlcpy(line, shared->text ? shared->text : shared->link, sizeof(line));
+    make_plain(line);
     lvgl_port_unlock();
 }
 
